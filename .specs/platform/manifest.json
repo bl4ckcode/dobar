@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "expected_ids": ["P01"],
+  "expected_ids": ["P01", "P02"],
   "required_checks": ["foundation", "workflow-e2e"],
-  "specs": ["P01-development-pr-workflow.md"],
+  "specs": ["P01-development-pr-workflow.md", "P02-deployment-dependencies.md"],
   "requirements": "requirements.json"
 }
