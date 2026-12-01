@@ -102,6 +102,8 @@ Use [dobar-communication-docs](../.agents/skills/dobar-communication-docs/SKILL.
 
 The confirmed branch model is task branches → PRs to `develop` → shared dev deployment; release PRs promote `develop` → protected `main` → production. [P01](../.specs/platform/P01-development-pr-workflow.md) specifies isolated environments/worktrees, quality gates and the opt-in task lifecycle. This behavior is planned, not enabled by writing its spec. Current no-automatic-commit/push/deploy safeguards remain active.
 
+Production deployment dependency planning is specified in [P02](../.specs/platform/P02-deployment-dependencies.md): independently scoped changes can proceed independently, while a cross-area `feat:` requires its relevant upstream deployments. Commit classification alone is not proof of compatibility; unresolved dependencies must be handled conservatively. This policy is planned and does not describe the current workflow.
+
 Use `fix/dob-85-cashier-order-expiry`, `feat/dob-89-staff-invitation-acceptance` and `docs/dob-88-lovable-prompts` for authorized branch work. Commit subjects and PR titles use `fix: DOB-85: cashier order expiry` or the corresponding `feat:`/`docs:` prefix. PR bodies link the actual Linear issue directly and summarize spec criteria, behavior, tests and compatibility. Future automatic review is separate from P01; the owner decides merges.
 
 The default CLI catalog remains the fixed 25 MVP journeys. Use `--catalog platform` before the command for the independent platform catalog:
