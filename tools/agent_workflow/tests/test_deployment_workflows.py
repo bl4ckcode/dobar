@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -181,18 +182,25 @@ class DeploymentWorkflowTests(unittest.TestCase):
             self.assertFalse(self.condition_allows("fe", changes, {"changes": outcome, "dpe": "skipped", "be": "skipped"}))
         self.assertFalse(self.condition_allows("fe", changes, {"changes": "success", "dpe": "skipped", "be": "skipped"}, cancelled=True))
 
-    def test_backend_completes_contracts_deploy_and_migrations_before_returning(self):
+    def test_backend_runs_migrations_as_a_release_command(self):
         jobs = self.workflow("deploy-be.yml")["jobs"]
         self.assertIn("test", self.needs(jobs["contracts"]))
         self.assertIn("contracts", self.needs(jobs["deploy"]))
-        self.assertEqual(self.needs(jobs["check_migrations"]), ["deploy"])
-        self.assertEqual(self.needs(jobs["migrations"]), ["check_migrations"])
-        self.assertEqual(jobs["migrations"]["uses"], "./.github/workflows/run-migrations.yml")
-        self.assertEqual(jobs["migrations"]["if"], "needs.check_migrations.outputs.should_migrate == 'true'")
+        with (self.root / "be/fly.toml").open("rb") as config:
+            self.assertEqual(tomllib.load(config)["deploy"]["release_command"], "alembic upgrade head")
+        self.assertNotIn("migrations", jobs)
         for job in jobs.values():
             self.assertFalse(job.get("continue-on-error", False))
-        for stage in ("contracts", "deploy", "check_migrations"):
+        for stage in ("contracts", "deploy"):
             self.assert_success_gated(jobs[stage])
+
+    def test_frontend_scales_existing_machines_after_successful_deploy(self):
+        steps = self.workflow("deploy-fe.yml")["jobs"]["deploy"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        deploy = next(i for i, command in enumerate(commands) if "flyctl deploy " in command)
+        scale = next(i for i, command in enumerate(commands) if "flyctl scale count 1 " in command)
+        self.assertGreater(scale, deploy)
+        self.assertNotIn("if", steps[scale])
 
     def test_service_deployments_require_their_tests_and_keep_caller_revision(self):
         for area in ("dpe", "be", "fe"):
