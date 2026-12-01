@@ -9,6 +9,9 @@ primary_region = 'gru'
 kill_signal = "SIGTERM"
 kill_timeout = "10s"
 
+[deploy]
+  release_command = "alembic upgrade head"
+
 [http_service]
   internal_port = 8080
   force_https = true
