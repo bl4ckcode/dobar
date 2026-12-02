@@ -154,7 +154,12 @@ class TestDOB41:
         yesterday_stats = next(s for s in data["daily_stats"] if s["date"] == yesterday.isoformat())
         assert yesterday_stats["impressions"] == 1
 
-    async def test_staff_invite_contact_field(self, auth_client, test_bar_in_db):
+    async def test_staff_invite_contact_field(self, auth_client, test_bar_in_db, monkeypatch):
+        from unittest.mock import Mock
+        from app.bars_and_restaurants.services import staff_invitation_delivery
+
+        send_email = Mock()
+        monkeypatch.setattr(staff_invitation_delivery, "_send_email", send_email)
         client, headers, user = auth_client
         bar_id = test_bar_in_db["id"]
         
@@ -178,6 +183,8 @@ class TestDOB41:
         )
         assert resp_email.status_code == 200
         assert resp_email.json()["email"] == "newstaff@test.com"
+        assert send_email.call_count == 1
+        assert send_email.call_args.args[0]["email"] == "newstaff@test.com"
         
         # Invite via phone
         resp_phone = await client.post(
@@ -187,6 +194,7 @@ class TestDOB41:
         )
         assert resp_phone.status_code == 200
         assert resp_phone.json()["phone"] == "+5511999999999"
+        assert send_email.call_count == 1
 
     async def test_advertising_rbac_enforcement(self, auth_client, test_bar_in_db):
         client, headers, user = auth_client
