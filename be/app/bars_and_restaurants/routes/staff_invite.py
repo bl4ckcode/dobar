@@ -19,6 +19,7 @@ from ...auth.rbac_middleware import (
 )
 from ...auth.rbac_models import Permission
 from ...bars_and_restaurants.services.staff_invitations import create_staff_invitation
+from ...bars_and_restaurants.services.staff_invitation_delivery import deliver_staff_invitation
 
 
 invite_router = APIRouter(prefix="/staff", tags=["Staff Management"])
@@ -56,5 +57,6 @@ async def invite_staff_simple(
     """
     auth = await authorize_bar_permission(user, invite.bar_id, Permission.STAFF_MANAGE)
     invitation = await create_staff_invitation(auth, invite.contact, invite.role)
+    await deliver_staff_invitation(invitation)
     emit_bar_headers(response, auth)
     return StaffInviteResponse(**invitation)

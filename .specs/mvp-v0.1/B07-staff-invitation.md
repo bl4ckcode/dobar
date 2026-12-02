@@ -24,7 +24,7 @@ Deliver the staff invitation issuance and delivery journey for the Belo Horizont
 
 The working tree unifies both issuance routes behind venue-scoped `staff:manage` authorization and a shared service. Invitations use canonicalized contact values, begin pending, and do not grant membership before verified-recipient acceptance. The user-confirmed role hierarchy prevents an inviter from assigning a role above their own. Staff role changes and removals also enforce rank in the current implementation. These checks change which operations previously authorized callers may perform; preserve endpoint shapes and communicate rollout implications.
 
-The shared service implements active-member checks and a pending-invitation reuse/replacement policy, with per-venue locking for PostgreSQL. The [authorization tests](../../be/tests/test_staff_invite_authorization.py) and the [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) cover local tests and temporary PostgreSQL concurrency checks; those are author-reported evidence, not independent verification or provider delivery. The working tree provides no invitation delivery channel or explicit revoke endpoint. Email/phone delivery, visible failure and safe retry remain to be implemented and verified. SQLite does not establish the PostgreSQL lock behavior.
+The shared service implements active-member checks and a pending-invitation reuse/replacement policy, with per-venue locking for PostgreSQL. The [authorization tests](../../be/tests/test_staff_invite_authorization.py) and the [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) cover local tests and temporary PostgreSQL concurrency checks; those are author-reported evidence, not independent verification or provider delivery. Email invitations now use a configured SMTP adapter and return a delivery error for failed sends; resending reuses a pending invitation. Provider acceptance and inbox delivery remain unverified. Phone delivery and an explicit revoke endpoint remain unimplemented. SQLite does not establish the PostgreSQL lock behavior.
 
 Observed source references (inspection only unless a test result is separately recorded):
 
@@ -72,7 +72,7 @@ Fixed in the PR #2 review: conditional role update and removal writes (409 on a 
 
 ## Delivery and verification
 
-Delivery: partial in the working tree. Shared authorization, pending issuance, rank checks and duplicate handling are implemented; delivery, delivery-failure visibility and an explicit revoke workflow remain open. Verification: unverified for the journey. The focused SQLite suite passed as recorded above; the authorization handoff's PostgreSQL claims require independent reproduction, and provider and product E2E checks have not been established here. Foundation validation passes; it validates artifact structure only.
+Delivery: partial in the working tree. Shared authorization, pending issuance, rank checks and duplicate handling are implemented; email SMTP delivery and failure reporting are implemented locally; phone delivery and an explicit revoke workflow remain open. Verification: unverified for the journey. The focused SQLite suite passed as recorded above; the authorization handoff's PostgreSQL claims require independent reproduction, and provider and product E2E checks have not been established here. Foundation validation passes; it validates artifact structure only.
 
 ## Source requirements
 

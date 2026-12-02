@@ -26,6 +26,13 @@ pytestmark = pytest.mark.asyncio
 ROUTES = ["url", "compat"]
 
 
+@pytest.fixture(autouse=True)
+def mock_invitation_delivery(monkeypatch):
+    from app.bars_and_restaurants.services import staff_invitation_delivery
+
+    monkeypatch.setattr(staff_invitation_delivery, "_send_email", lambda invitation: None)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
