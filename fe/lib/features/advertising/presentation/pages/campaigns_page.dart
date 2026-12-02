@@ -287,15 +287,6 @@ class _CampaignsPageContentState extends State<_CampaignsPageContent> {
                     ),
                   ),
 
-                  // Floating action button (New Campaign)
-                  Positioned(
-                    right: 24,
-                    bottom: 32,
-                    child: _CreateCampaignFab(
-                      onPressed: () => _showCreateCampaignDialog(context),
-                    ),
-                  ),
-
                   // Main scrollable content
                   if (isLoading)
                     const Center(
@@ -1386,93 +1377,6 @@ class _StatCard extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Floating action button for creating campaigns.
-class _CreateCampaignFab extends StatefulWidget {
-  final VoidCallback onPressed;
-
-  const _CreateCampaignFab({required this.onPressed});
-
-  @override
-  State<_CreateCampaignFab> createState() => _CreateCampaignFabState();
-}
-
-class _CreateCampaignFabState extends State<_CreateCampaignFab>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _scaleAnimation;
-  bool _isHovered = false;
-  bool _isPressed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _scaleAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.elasticOut,
-    );
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (mounted) _controller.forward();
-    });
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ScaleTransition(
-      scale: _scaleAnimation,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _isHovered = true),
-        onExit: (_) => setState(() => _isHovered = false),
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _isPressed = true),
-          onTapUp: (_) => setState(() => _isPressed = false),
-          onTapCancel: () => setState(() => _isPressed = false),
-          onTap: widget.onPressed,
-          child: AnimatedScale(
-            scale: _isPressed ? 0.95 : (_isHovered ? 1.08 : 1.0),
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-            child: Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [barzGoldGradientStart, barzGoldGradientEnd],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: barzGold.withValues(alpha: _isHovered ? 0.35 : 0.2),
-                    blurRadius: _isHovered ? 30 : 16,
-                    spreadRadius: _isHovered ? 4 : 0,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                LucideIcons.plus,
-                color: Colors.black,
-                size: 28,
-              ),
-            ),
-          ),
         ),
       ),
     );

@@ -26,6 +26,7 @@ from ...bars_and_restaurants.services.staff_invitations import (
     normalize_phone, sanitized_invitation_errors,
 )
 from ...errors import APIError, ErrorCode
+from ...bars_and_restaurants.services.staff_invitation_delivery import deliver_staff_invitation
 
 
 def _record_get(record, key, default=None):
@@ -145,6 +146,7 @@ async def invite_staff(
     ``create_staff_invitation``.
     """
     invitation = await create_staff_invitation(auth, invite.contact, invite.role)
+    await deliver_staff_invitation(invitation)
     return StaffInvitationResponse(**invitation)
 
 

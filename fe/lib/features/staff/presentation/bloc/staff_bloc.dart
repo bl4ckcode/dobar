@@ -53,7 +53,7 @@ class StaffBloc extends Bloc<StaffEvent, StaffState> {
     emit(const StaffState.loading());
     try {
       await inviteStaffMember(barId: barId, contact: contact, role: role);
-      final staff = await getStaffMembers(barId);
+      final staff = await getStaffMembers(barId).catchError((_) => staffList);
       emit(
         StaffState.actionSuccess(
           message: 'Invitation sent successfully.',

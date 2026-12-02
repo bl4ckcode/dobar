@@ -40,7 +40,11 @@ class StaffRemoteDataSourceImpl implements StaffRemoteDataSource {
       '/bars/$barId/staff/invite',
       data: {'contact': contact, 'role': role},
     );
-    return response.data['invite_id'] as String;
+    final id = response.data['id'] ?? response.data['invite_id'];
+    if (id is! int && id is! String) {
+      throw const FormatException('Invalid invitation ID');
+    }
+    return id.toString();
   }
 
   @override
