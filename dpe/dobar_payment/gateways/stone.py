@@ -79,6 +79,14 @@ def _pagarme_base_url() -> str:
     return override or PAGARME_BASE_URL
 
 
+def _credential_hint() -> str:
+    """Non-secret description of the configured credential, for 401/403 logs."""
+    key = _pagarme_secret_key() or ""
+    prefix = key[:8] if key.startswith(("sk_test_", "sk_live_")) else key[:3] + "..."
+    password_set = bool(os.getenv("PAGARME_PASSWORD"))
+    return f" key_prefix={prefix} key_len={len(key)} password_set={password_set}"
+
+
 def _sdk_omit_none(value: Any) -> Any:
     """Mark unset SDK model fields as omitted.
 
@@ -203,7 +211,10 @@ class StonePaymentGateway(PaymentGateway):
         status = error.response_code
         # Status and host only: provider bodies can echo customer data.
         _logger.warning(
-            "PagarMe API error status=%s base=%s", status, _pagarme_base_url()
+            "PagarMe API error status=%s base=%s%s",
+            status,
+            _pagarme_base_url(),
+            _credential_hint() if status in (401, 403) else "",
         )
         if status in (400, 422):
             return self._error("PagarMe rejected payment data", error_code="VALIDATION_ERROR")

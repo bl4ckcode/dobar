@@ -144,6 +144,18 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         result = await self._charge(self._gateway("sk_test_abc"), transport, {"type": "pix"})
         self.assertEqual(result["error_code"], "VALIDATION_ERROR")
 
+    async def test_unauthorized_logs_credential_shape_without_secret(self):
+        transport = _Transport(401, {"message": "Authorization has been denied for this request."})
+        gateway = self._gateway("sk_test_supersecretvalue", {"PAGARME_PASSWORD": "oops"})
+        with self.assertLogs("dobar_payment.gateways.stone", "WARNING") as logs:
+            with patch.dict("os.environ", {"PAGARME_PASSWORD": "oops"}):
+                await self._charge(gateway, transport, {"type": "pix"})
+        line = "\n".join(logs.output)
+        self.assertIn("status=401", line)
+        self.assertIn("password_set=True", line)
+        self.assertNotIn("supersecretvalue", line)
+        self.assertNotIn("oops", line)
+
 
 if __name__ == "__main__":
     unittest.main()
