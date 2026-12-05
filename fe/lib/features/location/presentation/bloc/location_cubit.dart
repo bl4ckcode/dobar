@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:barz/features/location/domain/usecases/location_usecase.dart';
@@ -6,7 +7,57 @@ import 'location_state.dart';
 class LocationCubit extends Cubit<LocationState> {
   final LocationUsecase _usecase;
 
+  StreamSubscription? _positionSub;
+
   LocationCubit(this._usecase) : super(const LocationState());
+
+  /// Follows the device position so distances stay current while the user
+  /// moves. Never prompts: does nothing unless permission is already granted.
+  /// Idempotent; pair with [stopTracking] when the UI is backgrounded.
+  Future<void> startTracking() async {
+    if (_positionSub != null) return;
+    try {
+      final service = await _usecase.checkLocationService();
+      if (!service.fold((_) => false, (enabled) => enabled)) return;
+      final permission = await _usecase.checkLocationPermission();
+      if (!permission.fold((_) => false, (granted) => granted)) return;
+    } catch (_) {
+      return;
+    }
+    if (isClosed || _positionSub != null) return;
+    _positionSub = _usecase.getLocationStream().listen(
+      (location) {
+        if (isClosed) return;
+        emit(
+          state.copyWith(
+            currentLocation: location,
+            hasPermission: true,
+            isTracking: true,
+            error: null,
+          ),
+        );
+      },
+      onError: (Object e) {
+        debugPrint('[LocationCubit] Position stream error: $e');
+        // Drop the dead subscription so a later startTracking() can retry.
+        stopTracking();
+      },
+    );
+  }
+
+  Future<void> stopTracking() async {
+    final sub = _positionSub;
+    _positionSub = null;
+    await sub?.cancel();
+    if (!isClosed && state.isTracking) emit(state.copyWith(isTracking: false));
+  }
+
+  @override
+  Future<void> close() async {
+    await _positionSub?.cancel();
+    _positionSub = null;
+    return super.close();
+  }
 
   Future<void> getCurrentLocation() async {
     // Concurrency guard
