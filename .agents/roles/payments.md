@@ -5,6 +5,7 @@ owner: payments
 preferred_agent: "Cline free models; Claude Sonnet for complex work"
 skills:
   - dobar-payments
+  - dobar-pagarme
 ---
 
 # Scoped payment implementation

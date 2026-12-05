@@ -6,7 +6,10 @@ from decimal import Decimal
 from functools import partial
 from typing import Any, Dict, Optional, Set
 
-from pagarmeapisdk.configuration import Environment
+from apimatic_core.authentication.header_auth import HeaderAuth
+from apimatic_core.utilities.auth_helper import AuthHelper
+from pagarmeapisdk.api_helper import APIHelper
+from pagarmeapisdk.configuration import Environment, Server
 from pagarmeapisdk.exceptions.api_exception import APIException
 from pagarmeapisdk.http.auth.basic_auth import BasicAuthCredentials
 from pagarmeapisdk.models.create_address_request import CreateAddressRequest
@@ -50,18 +53,63 @@ PAYMENT_METHODS = {"credit_card", "debit_card", "pix"}
 MAX_STATEMENT_DESCRIPTOR = 13
 
 
-def _get_pagarme_client() -> PagarmeapisdkClient:
+PAGARME_LIVE_BASE_URL = "https://api.pagar.me/core/v5"
+PAGARME_TEST_BASE_URL = "https://sdx-api.pagar.me/core/v5"
+
+
+def _pagarme_secret_key(config: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """Secret key (sk_...) used as the Basic Auth username.
+
+    PAGARME_USERNAME is the established name; PAGARME_SECRET_KEY (Pagar.me docs)
+    and PAGARME_API_KEY are accepted aliases.
+    """
+    return (
+        (config or {}).get("PAGARME_USERNAME")
+        or os.getenv("PAGARME_USERNAME")
+        or os.getenv("PAGARME_SECRET_KEY")
+        or os.getenv("PAGARME_API_KEY")
+    )
+
+
+def _pagarme_base_url(secret_key: str) -> str:
+    """Pagar.me serves test keys (sk_test_) from sdx-api and live keys from api.
+
+    PAGARME_BASE_URL overrides the key-derived default.
+    """
+    override = os.getenv("PAGARME_BASE_URL", "").strip().rstrip("/")
+    if override:
+        return override
+    return PAGARME_TEST_BASE_URL if secret_key.startswith("sk_test") else PAGARME_LIVE_BASE_URL
+
+
+def _sdk_omit_none(value: Any) -> Any:
+    """Mark unset SDK model fields as omitted.
+
+    The vendored APIMATIC models treat a field defaulting to None as required and
+    raise ValueError("The value for <field> can not be None") while serializing,
+    before any HTTP request is sent. Optional absent fields must be APIHelper.SKIP.
+    """
+    if isinstance(value, list):
+        for item in value:
+            _sdk_omit_none(item)
+    elif hasattr(value, "_names"):
+        for name in value._names:
+            field = getattr(value, name, APIHelper.SKIP)
+            if field is None:
+                setattr(value, name, APIHelper.SKIP)
+            else:
+                _sdk_omit_none(field)
+    return value
+
+
+def _get_pagarme_client(secret_key: Optional[str] = None) -> PagarmeapisdkClient:
     """Build the Pagar.me client.
 
-    Sandbox vs production is determined purely by the API key:
-    - Sandbox keys look like: sk_test_...
-    - Production keys look like: sk_live_...
-
-    Set PAGARME_SANDBOX=true in Fly.io secrets together with a sandbox
-    API key (PAGARME_USERNAME=sk_test_...) to enable sandbox mode.
-    The API endpoint is identical for both environments.
+    Authentication is HTTP Basic with the secret key as username and an empty
+    password. Test keys (sk_test_...) use the sandbox host, live keys
+    (sk_live_...) the production host; see _pagarme_base_url.
     """
-    username = os.getenv("PAGARME_USERNAME")
+    username = secret_key or _pagarme_secret_key()
     password = os.getenv("PAGARME_PASSWORD", "")
 
     if not username:
@@ -74,10 +122,25 @@ def _get_pagarme_client() -> PagarmeapisdkClient:
             "(expected sk_test_...). Verify your Fly.io secrets."
         )
 
-    return PagarmeapisdkClient(
+    client = PagarmeapisdkClient(
         basic_auth_credentials=BasicAuthCredentials(username=username, password=password),
-        environment=Environment.PRODUCTION,  # Pagar.me uses one endpoint; env = key type
+        environment=Environment.PRODUCTION,
     )
+    base_url = _pagarme_base_url(username)
+    # Instance override of the SDK's hardcoded class-level environment map;
+    # get_base_uri() is resolved per request, so the vendored SDK stays untouched.
+    client.config.environments = {Environment.PRODUCTION: {Server.DEFAULT: base_url}}
+    # The SDK's BasicAuth only emits a header when the password is non-empty, but
+    # Pagar.me authenticates with "sk_...:" (empty password).
+    client.auth_managers["httpBasic"] = HeaderAuth(
+        {"Authorization": f"Basic {AuthHelper.get_base64_encoded_value(username, password)}"}
+    )
+    client.global_configuration = client.global_configuration.auth_managers(client.auth_managers)
+    key_kind = next(
+        (kind for kind in ("test", "live") if username.startswith(f"sk_{kind}")), "unrecognized"
+    )
+    _logger.info("Pagar.me client configured: base=%s key=%s", base_url, key_kind)
+    return client
 
 
 class StonePaymentGateway(PaymentGateway):
@@ -94,12 +157,12 @@ class StonePaymentGateway(PaymentGateway):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
-        username = config.get("PAGARME_USERNAME") or os.getenv("PAGARME_USERNAME")
+        username = _pagarme_secret_key(config)
         self._configured = bool(username)
         self._client = None
         if self._configured:
             try:
-                self._client = _get_pagarme_client()
+                self._client = _get_pagarme_client(username)
             except ValueError:
                 self._configured = False
 
@@ -108,6 +171,8 @@ class StonePaymentGateway(PaymentGateway):
         return self._configured
 
     async def _run_sync(self, func, *args, **kwargs):
+        args = tuple(_sdk_omit_none(a) for a in args)
+        kwargs = {k: _sdk_omit_none(v) for k, v in kwargs.items()}
         return await asyncio.to_thread(partial(func, *args, **kwargs))
 
     async def _provider_customer(
@@ -139,6 +204,8 @@ class StonePaymentGateway(PaymentGateway):
 
     def _provider_error(self, error: APIException) -> Dict[str, Any]:
         status = error.response_code
+        # Status only: provider bodies can echo customer data.
+        _logger.warning("PagarMe API error status=%s", status)
         if status in (400, 422):
             return self._error("PagarMe rejected payment data", error_code="VALIDATION_ERROR")
         if status in (402, 412):

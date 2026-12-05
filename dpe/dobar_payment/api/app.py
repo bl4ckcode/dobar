@@ -37,11 +37,16 @@ logger = logging.getLogger("dobar.payment.api")
 def _load_gateways_from_env() -> dict:
     gateways = {}
     
-    if os.getenv("PAGARME_USERNAME") or os.getenv("PAGARME_API_KEY"):
+    pagarme_key = (
+        os.getenv("PAGARME_USERNAME")
+        or os.getenv("PAGARME_SECRET_KEY")
+        or os.getenv("PAGARME_API_KEY")
+    )
+    if pagarme_key:
         try:
             from dobar_payment.gateways.stone import StonePaymentGateway
             config = {
-                "PAGARME_USERNAME": os.getenv("PAGARME_USERNAME") or os.getenv("PAGARME_API_KEY"),
+                "PAGARME_USERNAME": pagarme_key,
                 "PAGARME_PASSWORD": os.getenv("PAGARME_PASSWORD", ""),
                 "SETTLEMENT_DELAY_DAYS": int(os.getenv("STONE_SETTLEMENT_DELAY_DAYS", "1")),
             }
