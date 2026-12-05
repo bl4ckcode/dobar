@@ -23,8 +23,8 @@ Re-fetch from `https://docs.pagar.me/llms.txt` before you change provider assump
 
 | Topic | Rule |
 | --- | --- |
-| Test environment | `https://sdx-api.pagar.me/core/v5` with `sk_test_...` |
-| Production | `https://api.pagar.me/core/v5` with `sk_live_...` |
+| Core API v5 (`/orders`, `/customers`, ...) | `https://api.pagar.me/core/v5` for **both** `sk_test_...` and `sk_live_...` keys |
+| Hosted Checkout (`/paymentlinks`) | The Checkout skill lists `https://sdx-api.pagar.me/core/v5` for test. That host has no `/orders` route (404 `no Route matched`); verified 2026-12-05 |
 | Auth | HTTP Basic: secret key as the username, **empty password** (`base64("sk_...:")`) |
 | Amounts | Integer cents (R$100,00 = `10000`) |
 | Direct REST calls | Send `User-Agent: pagarme-skill-generated/1.0` (the Checkout skill requires it) |
@@ -35,7 +35,7 @@ Re-fetch from `https://docs.pagar.me/llms.txt` before you change provider assump
 Flutter → BE `POST /payments/v2/charge/{order_id}` ([order_payments.py](../../../be/app/payment/order_payments.py)) → DPE `POST /payments/charge` → `StonePaymentGateway.create_charge` → Core v5 `POST /orders` (closed order with one payment), using the vendored APIMATIC SDK.
 
 - Secret key: `PAGARME_USERNAME` (`PAGARME_SECRET_KEY` and `PAGARME_API_KEY` are accepted aliases). `PAGARME_PASSWORD` stays empty or unset. Names like `PAGAR_ME_*` or `PAGAR_API_KEY` are **not read**.
-- The host follows the key: `sk_test_` → sdx-api, otherwise api. `PAGARME_BASE_URL` overrides it. At startup the DPE logs `Pagar.me client configured: base=... key=test|live|unrecognized`; check that line first.
+- The host is always `api.pagar.me`; the key decides test vs live. `PAGARME_BASE_URL` overrides it. At startup the DPE logs `Pagar.me client configured: base=... key=test|live|unrecognized`, and each provider error logs `status=` and `base=`.
 - `PAGARME_ACCOUNT_TYPE=psp` requires a customer address and phone plus a saved card (`card_id`).
 - Hosted Checkout (`/paymentlinks`) is **not** implemented in Dobar. It is documented provider capability only; add it only through a spec.
 
@@ -43,7 +43,7 @@ Flutter → BE `POST /payments/v2/charge/{order_id}` ([order_payments.py](../../
 
 1. **`None` breaks serialization.** In the generated models, a field that defaults to `None` is required, and the SDK raises `ValueError("The value for <field> can not be None")` *before any HTTP call*. Absent optional fields must be `APIHelper.SKIP`. Every SDK call goes through `StonePaymentGateway._run_sync`, which applies `_sdk_omit_none`; keep new calls on that path.
 2. **An empty password produces no auth header.** The SDK's `BasicAuth` emits `Authorization` only when the password is truthy, which surfaces as `AuthValidationException`. `_get_pagarme_client` installs a `HeaderAuth` manager with the documented `sk_...:` header.
-3. **Hardcoded host.** The SDK pins `api.pagar.me`. `_get_pagarme_client` overrides `client.config.environments` per instance.
+3. **Hardcoded host.** The SDK pins `api.pagar.me`, which is correct for `/orders`. `_get_pagarme_client` still routes it through `client.config.environments` so `PAGARME_BASE_URL` can override it. Do not point the Orders API at sdx-api.
 4. Mocks of `_client` skip all three. [test_stone_sdk_transport.py](../../../dpe/tests/gateways/test_stone_sdk_transport.py) stubs only `requests.Session.request`. Extend it for new SDK calls.
 
 ## Diagnosing DPE errors
@@ -52,7 +52,8 @@ Flutter → BE `POST /payments/v2/charge/{order_id}` ([order_payments.py](../../
 | --- | --- | --- |
 | `PagarMe charge failed (ValueError)`, then 502 | SDK serialization rejected a `None` field; no request was sent | Route the call through `_run_sync` and reproduce with the transport test |
 | `PagarMe charge failed (AuthValidationException)` | No auth header was built | Check the key is present and the client was built by `_get_pagarme_client` |
-| `PagarMe API error status=401` → `GATEWAY_UNAVAILABLE` | Wrong key, or a key/host mismatch | Compare the startup `base=`/`key=` line with the dashboard key |
+| `PagarMe API error status=401` → `GATEWAY_UNAVAILABLE` | Wrong or revoked key | Compare the startup `key=` line with the dashboard key |
+| `PagarMe API error status=404` | Wrong host or path; `sdx-api` has no `/orders` | Check `base=` is `https://api.pagar.me/core/v5` and `PAGARME_BASE_URL` is unset |
 | `status=400/422` → `VALIDATION_ERROR` | Pagar.me rejected the payload (document, phone, address) | Inspect the payload shape in a test; never log the body (it contains PII) |
 | `ERR_NOT_CONFIGURED` / gateway missing | No accepted secret name is set | Set `PAGARME_USERNAME` in Fly secrets for the DPE app |
 

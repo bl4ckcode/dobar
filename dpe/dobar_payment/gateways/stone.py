@@ -53,8 +53,10 @@ PAYMENT_METHODS = {"credit_card", "debit_card", "pix"}
 MAX_STATEMENT_DESCRIPTOR = 13
 
 
-PAGARME_LIVE_BASE_URL = "https://api.pagar.me/core/v5"
-PAGARME_TEST_BASE_URL = "https://sdx-api.pagar.me/core/v5"
+# Core v5 /orders (used by this gateway) exists only on api.pagar.me; test and
+# live keys (sk_test_/sk_live_) share that host. sdx-api.pagar.me serves only the
+# hosted Checkout (/paymentlinks) and answers 404 "no Route matched" for /orders.
+PAGARME_BASE_URL = "https://api.pagar.me/core/v5"
 
 
 def _pagarme_secret_key(config: Optional[Dict[str, Any]] = None) -> Optional[str]:
@@ -71,15 +73,10 @@ def _pagarme_secret_key(config: Optional[Dict[str, Any]] = None) -> Optional[str
     )
 
 
-def _pagarme_base_url(secret_key: str) -> str:
-    """Pagar.me serves test keys (sk_test_) from sdx-api and live keys from api.
-
-    PAGARME_BASE_URL overrides the key-derived default.
-    """
+def _pagarme_base_url() -> str:
+    """Core v5 base URL; PAGARME_BASE_URL overrides the default."""
     override = os.getenv("PAGARME_BASE_URL", "").strip().rstrip("/")
-    if override:
-        return override
-    return PAGARME_TEST_BASE_URL if secret_key.startswith("sk_test") else PAGARME_LIVE_BASE_URL
+    return override or PAGARME_BASE_URL
 
 
 def _sdk_omit_none(value: Any) -> Any:
@@ -106,8 +103,8 @@ def _get_pagarme_client(secret_key: Optional[str] = None) -> PagarmeapisdkClient
     """Build the Pagar.me client.
 
     Authentication is HTTP Basic with the secret key as username and an empty
-    password. Test keys (sk_test_...) use the sandbox host, live keys
-    (sk_live_...) the production host; see _pagarme_base_url.
+    password. Test (sk_test_...) and live (sk_live_...) keys share one host;
+    see _pagarme_base_url.
     """
     username = secret_key or _pagarme_secret_key()
     password = os.getenv("PAGARME_PASSWORD", "")
@@ -126,7 +123,7 @@ def _get_pagarme_client(secret_key: Optional[str] = None) -> PagarmeapisdkClient
         basic_auth_credentials=BasicAuthCredentials(username=username, password=password),
         environment=Environment.PRODUCTION,
     )
-    base_url = _pagarme_base_url(username)
+    base_url = _pagarme_base_url()
     # Instance override of the SDK's hardcoded class-level environment map;
     # get_base_uri() is resolved per request, so the vendored SDK stays untouched.
     client.config.environments = {Environment.PRODUCTION: {Server.DEFAULT: base_url}}
@@ -204,8 +201,10 @@ class StonePaymentGateway(PaymentGateway):
 
     def _provider_error(self, error: APIException) -> Dict[str, Any]:
         status = error.response_code
-        # Status only: provider bodies can echo customer data.
-        _logger.warning("PagarMe API error status=%s", status)
+        # Status and host only: provider bodies can echo customer data.
+        _logger.warning(
+            "PagarMe API error status=%s base=%s", status, _pagarme_base_url()
+        )
         if status in (400, 422):
             return self._error("PagarMe rejected payment data", error_code="VALIDATION_ERROR")
         if status in (402, 412):
