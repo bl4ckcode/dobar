@@ -12,8 +12,7 @@ from unittest.mock import patch
 import requests
 
 from dobar_payment.gateways.stone import (
-    PAGARME_LIVE_BASE_URL,
-    PAGARME_TEST_BASE_URL,
+    PAGARME_BASE_URL,
     StonePaymentGateway,
 )
 
@@ -100,7 +99,7 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "pending")
         self.assertEqual(result["pix_copia_e_cola"], "00020101")
         call = transport.calls[0]
-        self.assertEqual(call["url"], f"{PAGARME_TEST_BASE_URL}/orders")
+        self.assertEqual(call["url"], f"{PAGARME_BASE_URL}/orders")
         auth = call["headers"]["Authorization"].split()[1]
         self.assertEqual(base64.b64decode(auth).decode(), "sk_test_abc:")
         body = json.loads(call["data"])
@@ -127,10 +126,12 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("customer", order_body)
         self.assertEqual(order_body["payments"][0]["credit_card"]["card_id"], "card_1")
 
-    async def test_live_key_uses_production_host(self):
-        transport = _Transport(200, PIX_ORDER)
-        await self._charge(self._gateway("sk_live_abc"), transport, {"type": "pix"})
-        self.assertEqual(transport.calls[0]["url"], f"{PAGARME_LIVE_BASE_URL}/orders")
+    async def test_test_and_live_keys_share_the_orders_host(self):
+        # sdx-api.pagar.me has no /orders route (404), so both key types use api.pagar.me.
+        for key in ("sk_test_abc", "sk_live_abc"):
+            transport = _Transport(200, PIX_ORDER)
+            await self._charge(self._gateway(key), transport, {"type": "pix"})
+            self.assertEqual(transport.calls[0]["url"], "https://api.pagar.me/core/v5/orders")
 
     async def test_base_url_override(self):
         transport = _Transport(200, PIX_ORDER)
