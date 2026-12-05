@@ -14,6 +14,7 @@ import 'package:barz/features/home/domain/models/home_model.dart';
 import 'package:barz/features/home/presentation/bloc/home_bloc.dart';
 import 'package:barz/features/home/presentation/bloc/home_event.dart';
 import 'package:barz/features/home/presentation/bloc/home_state.dart';
+import 'package:barz/features/location/domain/models/location_model.dart';
 import 'package:barz/features/location/presentation/bloc/location_cubit.dart';
 import 'package:barz/features/location/presentation/bloc/location_state.dart';
 import 'package:barz/features/location/presentation/location_permission_explainer.dart';
@@ -65,21 +66,46 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
       final session = getItInjector<ShellSession>();
       _load(force: session.homeStale);
       // Pick up a position silently only when permission was already granted.
-      context.read<LocationCubit>().restoreIfGranted();
+      _startLocation();
     });
+  }
+
+  /// Distance moved before Home data (server-side distances) is reloaded.
+  static const double _reloadDistanceMeters = 50;
+  LocationModel? _lastLoadedLocation;
+
+  Future<void> _startLocation() async {
+    final cubit = context.read<LocationCubit>();
+    await cubit.restoreIfGranted();
+    if (!mounted) return;
+    await cubit.startTracking();
+  }
+
+  void _onLocationChanged(LocationModel location) {
+    final last = _lastLoadedLocation;
+    if (last != null && last.distanceTo(location) < _reloadDistanceMeters) {
+      return;
+    }
+    _lastLoadedLocation = location;
+    _load(force: last != null);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // Tracking is owned by the visible Home; the cubit is a shared singleton.
+    getItInjector<LocationCubit>().stopTracking();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final cubit = context.read<LocationCubit>();
     if (state == AppLifecycleState.resumed) {
-      // The user may have granted permission in Settings.
-      context.read<LocationCubit>().restoreIfGranted();
+      // The user may have granted permission in Settings, or moved while away.
+      _startLocation();
+    } else if (state == AppLifecycleState.paused) {
+      cubit.stopTracking();
     }
   }
 
@@ -130,7 +156,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
       listenWhen: (prev, curr) =>
           prev.currentLocation != curr.currentLocation &&
           curr.currentLocation != null,
-      listener: (context, state) => _load(),
+      listener: (context, state) => _onLocationChanged(state.currentLocation!),
       child: MultiBlocListener(
         listeners: [
           BlocListener<HomeBloc, HomeState>(
