@@ -9,7 +9,7 @@ metadata:
 
 ## Inputs and context
 
-Read the spec, [DPE instructions](../../../dpe/AGENTS.md), [architecture](../../../dpe/docs/agents/architecture.md), [development workflow](../../../dpe/docs/agents/development_workflow.md), [BE/DPE contract](../../../docs/BE_DPE_COMMUNICATION.md), and [sandbox guide](../../../dpe/docs/agents/integration_guide.md). Verify current primary provider documentation before changing provider integration assumptions.
+Read the spec, [DPE instructions](../../../dpe/AGENTS.md), [architecture](../../../dpe/docs/agents/architecture.md), [development workflow](../../../dpe/docs/agents/development_workflow.md), [BE/DPE contract](../../../docs/BE_DPE_COMMUNICATION.md), and [sandbox guide](../../../dpe/docs/agents/integration_guide.md). Verify current primary provider documentation before changing provider integration assumptions. For Pagar.me work, also use [dobar-pagarme](../dobar-pagarme/SKILL.md).
 
 ## Procedure and outputs
 
