@@ -87,6 +87,25 @@ def _credential_hint() -> str:
     return f" key_prefix={prefix} key_len={len(key)} password_set={password_set}"
 
 
+def _validation_reason(error: APIException) -> str:
+    """Pagar.me's own validation message and failing field names, PII-masked.
+
+    Pagar.me answers 400/412/422 with {"message", "errors": {"order.customer.x": [...]}}.
+    Long digit runs (CPF, phone, card) are masked before logging.
+    """
+    parts = []
+    message = getattr(error, "message", None)
+    if message:
+        parts.append(str(message))
+    errors = getattr(error, "errors", None)
+    if isinstance(errors, dict):
+        for field, messages in errors.items():
+            text = "; ".join(str(m) for m in messages) if isinstance(messages, list) else str(messages)
+            parts.append(f"{field}: {text}")
+    reason = " | ".join(parts) or "no body"
+    return re.sub(r"\d{6,}", "***", reason)[:600]
+
+
 def _sdk_omit_none(value: Any) -> Any:
     """Mark unset SDK model fields as omitted.
 
@@ -216,6 +235,8 @@ class StonePaymentGateway(PaymentGateway):
             _pagarme_base_url(),
             _credential_hint() if status in (401, 403) else "",
         )
+        if status in (400, 412, 422):
+            _logger.warning("PagarMe rejection reason: %s", _validation_reason(error))
         if status in (400, 422):
             return self._error("PagarMe rejected payment data", error_code="VALIDATION_ERROR")
         if status in (402, 412):
@@ -287,7 +308,8 @@ class StonePaymentGateway(PaymentGateway):
             mtype=customer.get("type", "individual"),
             address=address,
             metadata=customer.get("metadata", {}),
-            phones=self._build_phones(phones),
+            # Omitted when absent: Pagar.me should not receive an empty phones object.
+            phones=self._build_phones(phones) if phones else None,
             code=customer.get("code", customer.get("email", "")),
             document_type=customer.get(
                 "document_type", "CPF" if len(customer.get("document", "")) == 11 else "CNPJ"
