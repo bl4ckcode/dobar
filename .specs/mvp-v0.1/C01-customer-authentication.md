@@ -48,6 +48,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 
 ## Validation scenarios and evidence
 
+[SMS widget test](../../fe/test/features/authentication/presentation/pages/sms_validation_test.dart) checks Portuguese copy and incomplete-code gating for C01-AC01; it does not exercise Firebase or successful authentication.
+
 - Run first/returning phone, Google and Apple login on Android and iOS; include denied location, canceled provider login, expired code and refresh failure.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
 - Record Android and iOS device/OS evidence for native journeys; unavailable device coverage remains blocked or skipped.

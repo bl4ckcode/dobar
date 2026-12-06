@@ -4,7 +4,9 @@ owner: product
 
 # MVP v0.1 journey backlog
 
-These 25 specs define desired behavior and record inspected implementation gaps. They do not certify existing features. Every journey starts **ready / unverified**; provider, device and product E2E validation remains follow-on work.
+See the [delivery and verification snapshot](STATUS.md) for each journey’s current metadata and outstanding delivery notes.
+
+These 25 specs define desired behavior and record inspected implementation gaps. They do not certify existing features. A status of **ready / unverified** does not mean implemented; provider, device and product E2E validation remains follow-on work.
 
 The [manifest](manifest.json) is the machine entry point. [requirements.json](requirements.json) maps every source feature atom, product principle and approved launch decision to concrete acceptance criteria. The matrix below groups that mapping; source wording is preserved semantically where the MVP contains typos or outdated state/role language. Mission/vision are directional context, not a measurable claim that the 2030 mission has been achieved.
 

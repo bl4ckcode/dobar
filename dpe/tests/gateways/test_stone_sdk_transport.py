@@ -156,6 +156,35 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("supersecretvalue", line)
         self.assertNotIn("oops", line)
 
+    async def test_customer_without_phone_omits_phones(self):
+        transport = _Transport(200, PIX_ORDER)
+        customer = {k: v for k, v in CUSTOMER.items() if k != "phone"}
+        with _stub(transport):
+            await self._gateway("sk_test_abc").create_charge(
+                10.0, "BRL", customer=customer, payment_method={"type": "pix"},
+                amount_cents=1000, order_id="42",
+            )
+        self.assertNotIn("phones", json.loads(transport.calls[0]["data"])["customer"])
+
+    async def test_validation_reason_logs_field_paths_without_provider_text(self):
+        transport = _Transport(422, {
+            "message": "The request is invalid for cliente@example.com.",
+            "errors": {
+                "order.customer.document": ["The document 123.456.789-09 is invalid"],
+                "order.customer.phones.mobile_phone": ["Phone (31) 99999-8888 is required"],
+                "order.customer.email": ["cliente@example.com must be valid"],
+                "bad key 123.456.789-09": ["whatever"],
+            },
+        })
+        with self.assertLogs("dobar_payment.gateways.stone", "WARNING") as logs:
+            await self._charge(self._gateway("sk_test_abc"), transport, {"type": "pix"})
+        line = "\n".join(logs.output)
+        self.assertIn("order.customer.document=invalid", line)
+        self.assertIn("order.customer.phones.mobile_phone=required", line)
+        self.assertIn("<unsafe_field>=other", line)
+        for leaked in ("123.456", "789-09", "99999", "8888", "cliente", "example.com"):
+            self.assertNotIn(leaked, line)
+
 
 if __name__ == "__main__":
     unittest.main()

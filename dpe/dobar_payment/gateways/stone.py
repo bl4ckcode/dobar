@@ -87,6 +87,37 @@ def _credential_hint() -> str:
     return f" key_prefix={prefix} key_len={len(key)} password_set={password_set}"
 
 
+_SAFE_FIELD_PATH = re.compile(r"^[A-Za-z0-9_.\[\]]{1,80}$")
+_REASON_CLASSES = (
+    ("not_enabled", ("not enabled", "not allowed", "disabled", "not available")),
+    ("required", ("required", "blank", "empty", "must be present", "can't be")),
+    ("invalid", ("invalid", "must be", "not valid", "malformed", "format")),
+)
+
+
+def _validation_reason(error: APIException) -> str:
+    """PII-free summary of a Pagar.me 400/412/422: failing field paths + reason class.
+
+    Provider message text is never logged: it can echo CPFs, phones or emails in
+    any format. Only field paths that look like identifiers (e.g.
+    "order.customer.document") and a coarse class derived from keywords are kept.
+    """
+    errors = getattr(error, "errors", None)
+    if not isinstance(errors, dict) or not errors:
+        return "no field errors"
+    entries = []
+    for field, messages in list(errors.items())[:10]:
+        path = str(field) if _SAFE_FIELD_PATH.fullmatch(str(field)) else "<unsafe_field>"
+        text = " ".join(str(m) for m in messages) if isinstance(messages, list) else str(messages)
+        lowered = text.lower()
+        reason = next(
+            (name for name, words in _REASON_CLASSES if any(w in lowered for w in words)),
+            "other",
+        )
+        entries.append(f"{path}={reason}")
+    return ", ".join(entries)
+
+
 def _sdk_omit_none(value: Any) -> Any:
     """Mark unset SDK model fields as omitted.
 
@@ -216,6 +247,8 @@ class StonePaymentGateway(PaymentGateway):
             _pagarme_base_url(),
             _credential_hint() if status in (401, 403) else "",
         )
+        if status in (400, 412, 422):
+            _logger.warning("PagarMe rejection reason: %s", _validation_reason(error))
         if status in (400, 422):
             return self._error("PagarMe rejected payment data", error_code="VALIDATION_ERROR")
         if status in (402, 412):
@@ -287,7 +320,8 @@ class StonePaymentGateway(PaymentGateway):
             mtype=customer.get("type", "individual"),
             address=address,
             metadata=customer.get("metadata", {}),
-            phones=self._build_phones(phones),
+            # Omitted when absent: Pagar.me should not receive an empty phones object.
+            phones=self._build_phones(phones) if phones else None,
             code=customer.get("code", customer.get("email", "")),
             document_type=customer.get(
                 "document_type", "CPF" if len(customer.get("document", "")) == 11 else "CNPJ"

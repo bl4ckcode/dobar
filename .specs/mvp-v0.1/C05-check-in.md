@@ -52,6 +52,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 
 ## Validation scenarios and evidence
 
+[Check-in screen](../../fe/test/features/checkin/checkin_screen_test.dart) and [session tests](../../fe/test/features/checkin/checkin_session_test.dart) cover initial rendering and selected local session behavior; they do not replace distance-boundary, device or product E2E checks.
+
 - Exercise 9m/10m/11m coordinates, stale GPS, malformed QR, unavailable table, relaunch and checkout without prior check-in; verify backend cannot trust a forged local session.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
 - Record Android and iOS device/OS evidence for native journeys; unavailable device coverage remains blocked or skipped.

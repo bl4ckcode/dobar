@@ -22,7 +22,7 @@ Deliver the brazilian pix checkout journey for the Belo Horizonte MVP. Customer 
 
 ## Current implementation evidence and gaps
 
-DPE standalone Pix generation hardcodes pix@barz.app and base64-encodes BR Code text as image/png; the Stone charge adapter instead exposes provider QR, Copia e Cola and expiry fields. BE has both generation and v2 charge paths.
+DPE standalone Pix generation hardcodes pix@barz.app (wrong: it should be contato@dobar.app) and base64-encodes BR Code text as image/png; the Stone charge adapter instead exposes provider QR, Copia e Cola and expiry fields. BE has both generation and v2 charge paths.
 
 Choose provider-backed order charge as authoritative checkout capability, document one compatible response mapping and remove hardcoded standalone generation from the release checkout path. Diagnose actual CORS separately from provider failures.
 
@@ -49,6 +49,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE contract](..
 - **C09-AC05** — CORS/preflight, BE transport and DPE/provider failures have distinct traceable outcomes and recoverable Portuguese UI without hiding provider diagnostics.
 
 ## Validation scenarios and evidence
+
+[Pix modal widget test](../../fe/test/features/payments/pix_modal_widget_test.dart) checks the displayed amount, visible QR widget and copied payload with test data; it does not decode the QR or prove a provider charge. Inspection: [Pix modal](../../fe/lib/features/payments/presentation/widgets/pix_payment_modal.dart) continues offering copy after expiry, contrary to C09-AC03; a corrective implementation and regression test remain needed.
 
 - Compare copied payload with decoded QR, verify provider charge association, simulate expiry and signed sandbox confirmation, duplicate webhook, browser preflight and downstream timeout.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.

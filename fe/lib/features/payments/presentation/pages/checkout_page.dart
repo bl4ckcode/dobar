@@ -13,6 +13,7 @@ import 'package:barz/features/payments/presentation/bloc/payment_event.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_state.dart';
 import 'package:barz/features/payments/presentation/widgets/pix_payment_modal.dart';
 import 'package:barz/l10n/app_localizations.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -21,11 +22,14 @@ import 'package:barz/features/user/presentation/bloc/user_bloc.dart';
 import 'package:barz/features/user/presentation/bloc/user_event.dart';
 import 'package:barz/features/payments/domain/models/payment_model.dart';
 import 'package:barz/core/utils/idempotency.dart';
+import 'package:barz/core/utils/injections.dart';
+import 'package:barz/features/payments/domain/services/card_tokenizer.dart';
 import 'package:barz/features/user/domain/models/user_document.dart';
 import 'package:barz/features/user/domain/models/user_model.dart';
 import 'package:barz/features/user/presentation/bloc/user_state.dart';
 
 import 'dart:async';
+import 'dart:convert';
 import '../widgets/checkout_order_summary.dart';
 import '../widgets/pay_button.dart';
 import '../widgets/payment_methods_card.dart';
@@ -80,6 +84,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
   int? _cachedBarId;
   CheckoutResult? _checkoutResult;
   String? _paymentAttemptKey;
+  // Debug test-card token, kept with _paymentAttemptKey: the backend fingerprints
+  // the token, so a retry of the same attempt must reuse it.
+  String? _debugCardToken;
   bool _pixModalOpen = false;
   String? _pollingPaymentId;
   bool _resumePaymentAfterDocument = true;
@@ -99,6 +106,64 @@ class _CheckoutPageState extends State<CheckoutPage> {
         context.read<UserBloc>().add(const UserEvent.loadCurrentUser());
       }
     });
+  }
+
+  /// Debug builds only: any non-Pix, non-wallet selection (saved card or none)
+  /// pays with Pagar.me's approved test card so the happy path is reachable.
+  bool get _debugTestCardActive =>
+      kDebugMode &&
+      (_selectedCardId == null || !_selectedCardId!.startsWith('__'));
+
+  /// Pagar.me approved test card (docs: checkout order skill, "Dados de teste").
+  /// Tokenized provider-side with the public key, like a real card.
+  Future<String?> _debugTestCardToken() async {
+    try {
+      final now = DateTime.now();
+      final token = await getItInjector<CardTokenizer>().tokenize(
+        number: '4000000000000010',
+        holderName: 'Dobar Debug',
+        expMonth: 12,
+        expYear: now.year + 2,
+        cvv: '123',
+      );
+      debugPrint('[checkout] debug test card tokenized (4000...0010)');
+      return token;
+    } on CardTokenizationException catch (e) {
+      debugPrint(
+        '[checkout] debug test card tokenization failed '
+        '(unavailable=${e.unavailable}); is PAGARME_PUBLIC_KEY=pk_... '
+        'passed via --dart-define?',
+      );
+      return null;
+    }
+  }
+
+  void _debugLogPayload(PaymentRequest request) {
+    if (!kDebugMode) return;
+    final json = request.toJson();
+    final method = Map<String, dynamic>.from(json['payment_method'] as Map);
+    if (method['token'] is String) method['token'] = 'token_<redacted>';
+    json['payment_method'] = method;
+    final customer = json['customer_info'];
+    if (customer is Map) {
+      final doc = (customer['document'] ?? '').toString();
+      final phone = customer['phone']?.toString();
+      json['customer_info'] = {
+        'name': '<redacted>',
+        'email': '<redacted>',
+        // Digits replaced, punctuation and length kept: enough to spot a
+        // malformed number without exposing it.
+        if (phone != null) 'phone': phone.replaceAll(RegExp(r'\d'), '9'),
+        'document': doc.length > 2
+            ? '${'*' * (doc.length - 2)}${doc.substring(doc.length - 2)}'
+            : doc,
+      };
+    }
+    debugPrint(
+      '[checkout] POST payments/v2/charge '
+      'X-Idempotency-Key=${request.idempotencyKey}\n'
+      '${const JsonEncoder.withIndent('  ').convert(json)}',
+    );
   }
 
   Future<bool> _beforeAddCard() async {
@@ -457,7 +522,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
 
     if (_selectedCardId != '__pix__' &&
-        int.tryParse(_selectedCardId ?? '') == null) {
+        int.tryParse(_selectedCardId ?? '') == null &&
+        !_debugTestCardActive) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context)!.payment_select_method),
@@ -597,6 +663,37 @@ class _CheckoutPageState extends State<CheckoutPage> {
         ? PaymentType.pix
         : PaymentType.credit;
 
+    unawaited(_sendPayment(result, barId, customerInfo, paymentType));
+  }
+
+  Future<void> _sendPayment(
+    CheckoutResult result,
+    int barId,
+    CustomerInfo customerInfo,
+    PaymentType paymentType,
+  ) async {
+    String? debugCardToken;
+    if (paymentType == PaymentType.credit && _debugTestCardActive) {
+      debugCardToken = _debugCardToken ??= await _debugTestCardToken();
+      if (!mounted) return;
+      final hasSavedCard = int.tryParse(_selectedCardId ?? '') != null;
+      if (debugCardToken == null && !hasSavedCard) {
+        setState(() => _isProcessing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Debug: test card unavailable. Run with '
+              '--dart-define=PAGARME_PUBLIC_KEY=pk_test_... or pick a saved card',
+            ),
+          ),
+        );
+        return;
+      }
+      if (debugCardToken == null) {
+        debugPrint('[checkout] test card unavailable; using the saved card');
+      }
+    }
+
     final request = PaymentRequest(
       orderId: result.orderId,
       barId: barId,
@@ -605,18 +702,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
           result.paymentAttemptKey ?? 'order-${result.orderId}-charge',
       paymentType: paymentType,
       paymentMethodId:
-          paymentType == PaymentType.credit &&
+          debugCardToken == null &&
+              paymentType == PaymentType.credit &&
               _selectedCardId != null &&
               !_selectedCardId!.startsWith('__')
           ? int.tryParse(_selectedCardId!)
           : null,
-      cardToken: null,
+      cardToken: debugCardToken,
       customerInfo: customerInfo,
       provider: _selectedCardId?.contains('apple') == true
           ? 'apple_pay'
           : (_selectedCardId?.contains('google') == true ? 'google_pay' : null),
     );
 
+    _debugLogPayload(request);
     if (paymentType == PaymentType.pix) {
       context.read<PaymentBloc>().add(InitiatePixPayment(request));
     } else {
@@ -699,6 +798,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
     if (transaction?.isFailed == true && matches) {
       _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+      _debugCardToken = null;
       _pixPollTimer?.cancel();
       if (_pixModalOpen) {
         Navigator.of(
@@ -748,9 +848,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
       return;
     }
     if (state.error != null) {
+      if (kDebugMode) {
+        debugPrint(
+          '[checkout] payment error status=${state.paymentFailureStatus} '
+          'message=${state.error}',
+        );
+      }
       if (const {400, 402, 422}.contains(state.paymentFailureStatus) &&
           expectedOrder != null) {
         _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+        _debugCardToken = null;
       }
       _pixPollTimer?.cancel();
       if (_pixModalOpen) {

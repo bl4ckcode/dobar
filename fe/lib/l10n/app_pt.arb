@@ -1263,5 +1263,11 @@
         "type": "int"
       }
     }
-  }
+  },
+  "otp_enter_code_error": "Digite o código de verificação.",
+  "otp_verify": "Verificar código",
+  "otp_no_code": "Não recebeu o código?",
+  "otp_resend": "Reenviar",
+  "otp_title": "Confirme seu número de telefone",
+  "otp_instruction": "Digite o código enviado para o número"
 }

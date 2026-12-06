@@ -30,10 +30,31 @@ abstract class LocationDatasource {
 class LocationDatasourceImpl implements LocationDatasource {
   final Dio dio;
 
-  LocationDatasourceImpl({required this.dio});
+  /// Disable the debug fixture to exercise real OS permission and GPS behavior.
+  final bool useDebugLocation;
+
+  LocationDatasourceImpl({
+    required this.dio,
+    this.useDebugLocation = const bool.fromEnvironment(
+      'DOBAR_DEBUG_LOCATION',
+      defaultValue: true,
+    ),
+  });
+
+  bool get _useDebugLocation => kDebugMode && useDebugLocation;
+
+  LocationModel _debugLocation() => LocationModel(
+    latitude: -19.9395582,
+    longitude: -43.9356845,
+    accuracy: 10.0,
+    altitude: 0.0,
+    speed: 0.0,
+    timestamp: DateTime.now(),
+  );
 
   @override
   Future<LocationModel> getCurrentLocation() async {
+    if (_useDebugLocation) return _debugLocation();
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception(
@@ -82,20 +103,6 @@ class LocationDatasourceImpl implements LocationDatasource {
     } catch (e) {
       debugPrint('[LocationDatasource] Error fetching location: $e');
 
-      if (kDebugMode) {
-        debugPrint(
-          '[LocationDatasource] ⚠️ FALLBACK: Simulator/Device timed out. Providing Belo Horizonte location for development.',
-        );
-        return LocationModel(
-          latitude: -19.9191, // Belo Horizonte Center
-          longitude: -43.9386,
-          accuracy: 10.0,
-          altitude: 0.0,
-          speed: 0.0,
-          timestamp: DateTime.now(),
-        );
-      }
-
       if (e is TimeoutException) {
         throw Exception(
           "Location request timed out. Please check your GPS signal or simulator settings.",
@@ -107,6 +114,7 @@ class LocationDatasourceImpl implements LocationDatasource {
 
   @override
   Future<bool> requestLocationPermission() async {
+    if (_useDebugLocation) return true;
     final permission = await Geolocator.requestPermission();
     return permission == LocationPermission.always ||
         permission == LocationPermission.whileInUse;
@@ -114,6 +122,7 @@ class LocationDatasourceImpl implements LocationDatasource {
 
   @override
   Future<bool> checkLocationPermission() async {
+    if (_useDebugLocation) return true;
     final permission = await Geolocator.checkPermission();
     return permission == LocationPermission.always ||
         permission == LocationPermission.whileInUse;
@@ -121,6 +130,7 @@ class LocationDatasourceImpl implements LocationDatasource {
 
   @override
   Future<bool> requestLocationService() async {
+    if (_useDebugLocation) return true;
     // Geolocator doesn't have a direct "requestService" like 'location' package.
     // It usually directs user to settings.
     // However, some platforms show a dialog.
@@ -135,6 +145,7 @@ class LocationDatasourceImpl implements LocationDatasource {
 
   @override
   Future<bool> checkLocationService() async {
+    if (_useDebugLocation) return true;
     return await Geolocator.isLocationServiceEnabled();
   }
 
@@ -185,12 +196,14 @@ class LocationDatasourceImpl implements LocationDatasource {
 
   @override
   Future<bool> isLocationPermissionPermanentlyDenied() async {
+    if (_useDebugLocation) return false;
     final permission = await Geolocator.checkPermission();
     return permission == LocationPermission.deniedForever;
   }
 
   @override
   Stream<LocationModel> getLocationStream() {
+    if (_useDebugLocation) return Stream.value(_debugLocation());
     return Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
