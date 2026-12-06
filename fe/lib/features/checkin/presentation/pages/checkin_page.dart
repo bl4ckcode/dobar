@@ -12,6 +12,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:barz/core/router/app_routes.dart';
 import 'package:barz/core/design/tokens/dobar_colors.dart';
+import 'package:barz/core/design/tokens/spacing.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:barz/features/bars/domain/models/bar_model.dart';
@@ -67,9 +68,13 @@ class _CheckinPageContent extends StatelessWidget {
       appBar: AppBar(
         title: Text(
           l10n.checkin_title,
-          style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
+          style: GoogleFonts.spaceGrotesk(
+            fontWeight: FontWeight.bold,
+            color: colors.navIconSelected,
+          ),
         ),
         backgroundColor: colors.navBackground,
+        foregroundColor: colors.navIconSelected,
         elevation: 0,
       ),
       body: BlocConsumer<CheckinBloc, CheckinState>(
@@ -408,7 +413,10 @@ class _PrimaryButton extends StatelessWidget {
     return GestureDetector(
       onTap: onPressed,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 18),
+        padding: const EdgeInsets.symmetric(
+          vertical: 18,
+          horizontal: BarzSpacing.md,
+        ),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(100),
           gradient: LinearGradient(
@@ -432,12 +440,15 @@ class _PrimaryButton extends StatelessWidget {
           children: [
             Icon(icon, color: colors.buttonOnPrimary, size: 20),
             const SizedBox(width: 12),
-            Text(
-              label,
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: colors.buttonOnPrimary,
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: colors.buttonOnPrimary,
+                ),
               ),
             ),
           ],

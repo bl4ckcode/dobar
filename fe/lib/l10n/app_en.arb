@@ -222,6 +222,7 @@
   "payment_back_to_home": "Back to Home",
   "payment_return_to_menu": "Return to Menu",
   "payment_pix_title": "Pay with PIX",
+  "payment_pix_expired": "Pix code expired",
   "payment_pix_expires": "Expires in {minutes} min",
   "payment_pix_amount": "Total Amount",
   "payment_pix_copy_hint": "or copy the PIX code below",

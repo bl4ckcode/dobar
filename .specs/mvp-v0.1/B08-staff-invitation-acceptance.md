@@ -11,7 +11,7 @@ implementation_roles: ["heavy-ui", "frontend", "backend"]
 skills: ["dobar-spec", "dobar-frontend", "dobar-backend", "dobar-lovable-prompt", "dobar-react-to-flutter", "dobar-validation"]
 delivery_status: "ready"
 verification_status: "unverified"
-checks: ["foundation", "product-e2e"]
+checks: ["foundation", "flutter-b08", "browser-b08-storage", "product-e2e"]
 tasks: {"fe": {"title": "Resume and accept staff invitation in Flutter", "description": "Depends on B07 delivery link and B08 backend contract. Implement link/manual-code preview and existing-login resume, verified-contact mismatch/switch account and expired/revoked/used states. Replace coming-soon dialog; consume BarAccess response, refresh /me/bars and select workspace. Translate actual exported React revision using semantic light/dark tokens, localization, BLoC/repositories and accessible browser layouts. See pilot/implementation-tasks.md and B08-AC01 through AC06."}, "be": {"title": "Bind atomic invitation acceptance to verified recipient", "description": "Depends on B07 pending-only issuance and delivery; do not duplicate issuance work. Add safe authenticated preview; accept JSON invitation_code with compatible query support, reject conflicts; validate verified normalized recipient, pending/expiry/revocation and assigned role. Atomically write membership and acceptance with concurrent/repeated same-user idempotency, rejecting another recipient. Return BarAccess fields and safe errors. Contract/security tests for contact mismatch, concurrency, compatibility and access readback. See B08-AC01 through AC05."}}
 ---
 
@@ -59,7 +59,9 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 
 ## Validation scenarios and evidence
 
-[Invitation screen tests](../../fe/test/features/session/presentation/invitation_screen_test.dart) check Portuguese wrong-account, expired and revoked states without venue disclosure. [Cubit tests](../../fe/test/features/session/presentation/cubit/invitation_cubit_test.dart) exercise local state transitions; neither establishes server authorization or browser E2E.
+The [snapshot suite](../../fe/test/JOURNEY_AUTOMATION.md) captures Portuguese wrong-account, expired and revoked states at desktop width. Backend CI provisions a [disposable PostgreSQL database](../../.github/workflows/be-unit-tests.yml) for the invitation discovery and explicit acceptance checks.
+
+[Invitation screen tests](../../fe/test/features/session/presentation/invitation_screen_test.dart) check Portuguese wrong-account, expired and revoked states without venue disclosure. [Cubit tests](../../fe/test/features/session/presentation/cubit/invitation_cubit_test.dart) exercise local state transitions; neither establishes server authorization. The [Chrome storage test](../../fe/test/features/session/invitation_storage_web_test.dart) exercises B08-AC08 using the browser session storage API. A full browser journey with sign-in and workspace entry still requires product E2E.
 
 - Follow full pilot checklist for new/existing email and phone accounts; interrupt login, switch account, expire/revoke token, accept concurrently, replay response and verify minimum workspace permissions.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.

@@ -1,3 +1,5 @@
+import '../../../../support/journey_golden.dart';
+
 import 'package:barz/core/design/design_system.dart';
 import 'package:barz/features/authentication/domain/usecases/login_usecase.dart';
 import 'package:barz/features/authentication/presentation/bloc/login_bloc.dart';
@@ -35,6 +37,7 @@ void main() {
   testWidgets('C01-AC01: incomplete SMS code cannot be submitted', (
     tester,
   ) async {
+    await prepareJourneyGolden(tester);
     await tester.pumpWidget(
       MaterialApp(
         theme: getBarzLightTheme(),
@@ -49,6 +52,7 @@ void main() {
       ),
     );
     await tester.pump();
+    await expectJourneyGolden(tester, find.byType(Scaffold), 'sms_empty_light');
     expect(find.text('Confirme seu número de telefone'), findsOneWidget);
     expect(
       tester.widget<LoginGoldButton>(find.byType(LoginGoldButton)).enabled,

@@ -11,7 +11,7 @@ implementation_roles: ["frontend", "backend"]
 skills: ["dobar-spec", "dobar-frontend", "dobar-backend"]
 delivery_status: "ready"
 verification_status: "unverified"
-checks: ["foundation", "product-e2e", "native-device"]
+checks: ["foundation", "flutter-c01", "product-e2e", "native-device"]
 ---
 
 # C01: Customer authentication and onboarding
@@ -47,6 +47,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 - **C01-AC04** — Logout clears authenticated context; expired access tokens refresh or return to login without exposing another user or venue session.
 
 ## Validation scenarios and evidence
+
+The [snapshot suite](../../fe/test/JOURNEY_AUTOMATION.md) captures the Portuguese phone login and empty SMS screens.
 
 [SMS widget test](../../fe/test/features/authentication/presentation/pages/sms_validation_test.dart) checks Portuguese copy and incomplete-code gating for C01-AC01; it does not exercise Firebase or successful authentication.
 

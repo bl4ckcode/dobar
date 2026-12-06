@@ -146,5 +146,6 @@ flutter:
     - assets/icons/
     - assets/login/
     - assets/dobar/
+    - assets/journey_fonts/
 
   generate: true
