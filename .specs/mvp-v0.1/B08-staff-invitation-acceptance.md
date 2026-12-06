@@ -59,6 +59,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 
 ## Validation scenarios and evidence
 
+[Invitation screen tests](../../fe/test/features/session/presentation/invitation_screen_test.dart) check Portuguese wrong-account, expired and revoked states without venue disclosure. [Cubit tests](../../fe/test/features/session/presentation/cubit/invitation_cubit_test.dart) exercise local state transitions; neither establishes server authorization or browser E2E.
+
 - Follow full pilot checklist for new/existing email and phone accounts; interrupt login, switch account, expire/revoke token, accept concurrently, replay response and verify minimum workspace permissions.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
 

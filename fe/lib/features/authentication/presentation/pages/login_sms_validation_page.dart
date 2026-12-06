@@ -1,4 +1,5 @@
-import 'package:barz/core/design/components/glow_button.dart';
+import 'package:barz/features/authentication/presentation/widgets/login_gold_button.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:barz/core/design/design_system.dart';
 import 'package:barz/core/presentation/widgets/barz_loading_widget.dart';
 import 'package:flutter/material.dart';
@@ -73,7 +74,9 @@ class _LoginValidatePhoneNumberPageState
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please enter the verification code.")),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.otp_enter_code_error),
+        ),
       );
     }
   }
@@ -81,6 +84,7 @@ class _LoginValidatePhoneNumberPageState
   @override
   Widget build(BuildContext context) {
     final colors = context.dobarColors;
+    final l10n = AppLocalizations.of(context)!;
 
     final defaultPinTheme = PinTheme(
       width: 56,
@@ -162,14 +166,9 @@ class _LoginValidatePhoneNumberPageState
                   },
                 ),
                 const SizedBox(height: BarzSpacing.xl),
-                GlowButton(
-                  label: 'Verify Code',
+                LoginGoldButton(
+                  label: l10n.otp_verify,
                   enabled: _smsCodeController.text.trim().length == 6,
-                  trailing: Icon(
-                    Icons.check,
-                    color: colors.buttonOnPrimary,
-                    size: 20,
-                  ),
                   onPressed: _handleCodeVerification,
                 ),
                 const SizedBox(height: BarzSpacing.xl),
@@ -177,7 +176,7 @@ class _LoginValidatePhoneNumberPageState
                   child: Column(
                     children: [
                       Text(
-                        "Didn't receive code?",
+                        l10n.otp_no_code,
                         textAlign: TextAlign.center,
                         style: barzTextTheme.bodyMedium?.copyWith(
                           color: colors.labelSecondary,
@@ -187,7 +186,7 @@ class _LoginValidatePhoneNumberPageState
                       GestureDetector(
                         onTap: () {},
                         child: Text(
-                          'Resend',
+                          l10n.otp_resend,
                           textAlign: TextAlign.center,
                           style: barzTextTheme.bodyMedium?.copyWith(
                             decoration: TextDecoration.underline,
@@ -216,11 +215,12 @@ class OtpHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.dobarColors;
+    final l10n = AppLocalizations.of(context)!;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'Confirm your phone number',
+          l10n.otp_title,
           style: barzTextTheme.headlineSmall?.copyWith(
             fontWeight: FontWeight.w700,
             color: colors.labelPrimary,
@@ -228,7 +228,7 @@ class OtpHeader extends StatelessWidget {
         ),
         const SizedBox(height: BarzSpacing.xl),
         Text(
-          'Enter the code sent to the number',
+          l10n.otp_instruction,
           style: barzTextTheme.bodyLarge?.copyWith(
             color: colors.labelSecondary,
           ),

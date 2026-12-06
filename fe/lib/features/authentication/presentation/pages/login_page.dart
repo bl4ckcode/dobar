@@ -1,3 +1,4 @@
+import 'package:barz/features/authentication/presentation/widgets/login_gold_button.dart';
 import 'package:barz/features/session/presentation/entry_coordinator.dart';
 import 'package:barz/core/services/biometry_service.dart';
 import 'dart:ui';
@@ -274,7 +275,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                                 constraints: const BoxConstraints(
                                   maxWidth: 384,
                                 ),
-                                child: _GoldCTAButton(
+                                child: LoginGoldButton(
                                   label: l10n.login_continue,
                                   enabled: _phoneNumber != null && !_isLoading,
                                   loading: _isLoading,
@@ -506,96 +507,6 @@ class _PhoneCard extends StatelessWidget {
               const SizedBox(height: 12),
               LoginFieldsWidget(hintText: hint, onLoginPressed: onLoginPressed),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GoldCTAButton extends StatefulWidget {
-  final String label;
-  final bool enabled;
-  final bool loading;
-  final VoidCallback onPressed;
-
-  const _GoldCTAButton({
-    required this.label,
-    required this.enabled,
-    this.loading = false,
-    required this.onPressed,
-  });
-
-  @override
-  State<_GoldCTAButton> createState() => _GoldCTAButtonState();
-}
-
-class _GoldCTAButtonState extends State<_GoldCTAButton> {
-  bool _isHovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: AnimatedScale(
-        scale: _isHovered && widget.enabled ? 1.02 : 1.0,
-        duration: const Duration(milliseconds: 150),
-        child: GestureDetector(
-          onTap: widget.enabled ? widget.onPressed : null,
-          child: AnimatedOpacity(
-            opacity: widget.enabled ? 1.0 : 0.5,
-            duration: const Duration(milliseconds: 200),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [barzGoldGradientStart, barzGoldGradientEnd],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: barzGold.withValues(alpha: 0.3),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (widget.loading)
-                    const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: barzDark,
-                      ),
-                    )
-                  else ...[
-                    Text(
-                      widget.label.toUpperCase(),
-                      style: GoogleFonts.oswald(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 3.0,
-                        color: barzDark,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(
-                      LucideIcons.arrow_right,
-                      color: barzDark,
-                      size: 20,
-                    ),
-                  ],
-                ],
-              ),
-            ),
           ),
         ),
       ),

@@ -156,6 +156,28 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("supersecretvalue", line)
         self.assertNotIn("oops", line)
 
+    async def test_customer_without_phone_omits_phones(self):
+        transport = _Transport(200, PIX_ORDER)
+        customer = {k: v for k, v in CUSTOMER.items() if k != "phone"}
+        with _stub(transport):
+            await self._gateway("sk_test_abc").create_charge(
+                10.0, "BRL", customer=customer, payment_method={"type": "pix"},
+                amount_cents=1000, order_id="42",
+            )
+        self.assertNotIn("phones", json.loads(transport.calls[0]["data"])["customer"])
+
+    async def test_validation_reason_is_logged_with_pii_masked(self):
+        transport = _Transport(422, {
+            "message": "The request is invalid.",
+            "errors": {"order.customer.document": ["The document 12345678909 is invalid"]},
+        })
+        with self.assertLogs("dobar_payment.gateways.stone", "WARNING") as logs:
+            await self._charge(self._gateway("sk_test_abc"), transport, {"type": "pix"})
+        line = "\n".join(logs.output)
+        self.assertIn("order.customer.document", line)
+        self.assertIn("The request is invalid.", line)
+        self.assertNotIn("12345678909", line)
+
 
 if __name__ == "__main__":
     unittest.main()

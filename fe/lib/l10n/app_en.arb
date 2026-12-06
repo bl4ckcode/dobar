@@ -1485,5 +1485,11 @@
         "type": "int"
       }
     }
-  }
+  },
+  "otp_enter_code_error": "Please enter the verification code.",
+  "otp_verify": "Verify code",
+  "otp_no_code": "Didn’t receive code?",
+  "otp_resend": "Resend",
+  "otp_title": "Confirm your phone number",
+  "otp_instruction": "Enter the code sent to the number"
 }
