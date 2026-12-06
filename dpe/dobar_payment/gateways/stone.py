@@ -87,23 +87,35 @@ def _credential_hint() -> str:
     return f" key_prefix={prefix} key_len={len(key)} password_set={password_set}"
 
 
-def _validation_reason(error: APIException) -> str:
-    """Pagar.me's own validation message and failing field names, PII-masked.
+_SAFE_FIELD_PATH = re.compile(r"^[A-Za-z0-9_.\[\]]{1,80}$")
+_REASON_CLASSES = (
+    ("not_enabled", ("not enabled", "not allowed", "disabled", "not available")),
+    ("required", ("required", "blank", "empty", "must be present", "can't be")),
+    ("invalid", ("invalid", "must be", "not valid", "malformed", "format")),
+)
 
-    Pagar.me answers 400/412/422 with {"message", "errors": {"order.customer.x": [...]}}.
-    Long digit runs (CPF, phone, card) are masked before logging.
+
+def _validation_reason(error: APIException) -> str:
+    """PII-free summary of a Pagar.me 400/412/422: failing field paths + reason class.
+
+    Provider message text is never logged: it can echo CPFs, phones or emails in
+    any format. Only field paths that look like identifiers (e.g.
+    "order.customer.document") and a coarse class derived from keywords are kept.
     """
-    parts = []
-    message = getattr(error, "message", None)
-    if message:
-        parts.append(str(message))
     errors = getattr(error, "errors", None)
-    if isinstance(errors, dict):
-        for field, messages in errors.items():
-            text = "; ".join(str(m) for m in messages) if isinstance(messages, list) else str(messages)
-            parts.append(f"{field}: {text}")
-    reason = " | ".join(parts) or "no body"
-    return re.sub(r"\d{6,}", "***", reason)[:600]
+    if not isinstance(errors, dict) or not errors:
+        return "no field errors"
+    entries = []
+    for field, messages in list(errors.items())[:10]:
+        path = str(field) if _SAFE_FIELD_PATH.fullmatch(str(field)) else "<unsafe_field>"
+        text = " ".join(str(m) for m in messages) if isinstance(messages, list) else str(messages)
+        lowered = text.lower()
+        reason = next(
+            (name for name, words in _REASON_CLASSES if any(w in lowered for w in words)),
+            "other",
+        )
+        entries.append(f"{path}={reason}")
+    return ", ".join(entries)
 
 
 def _sdk_omit_none(value: Any) -> Any:
