@@ -135,6 +135,7 @@
   "payment_back_to_home": "Volver al Inicio",
   "payment_return_to_menu": "Volver al Menú",
   "payment_pix_title": "Pagar con PIX",
+  "payment_pix_expired": "Código Pix caducado",
   "payment_pix_expires": "Expira en {minutes} min",
   "payment_pix_amount": "Monto Total",
   "payment_pix_copy_hint": "o copia el código PIX a continuación",

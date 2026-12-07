@@ -424,6 +424,21 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(skipped["status"], "incomplete")
             self.assertEqual(skipped["results"][1]["status"], "skipped")
 
+    def test_partial_criterion_scope_is_reported_and_validated(self):
+        scope = {"B08-AC01": "Renders the invitation entry."}
+        self.repo.checks["foundation"]["partial_criteria"] = scope
+        with patch(
+            "tools.agent_workflow.verification.checkout_fingerprint",
+            return_value="checkout",
+        ):
+            report = verify(self.repo, "B08")
+        self.assertEqual(report["results"][0]["partial_criteria"], scope)
+        self.assertEqual(report["status"], "incomplete")
+        self.repo.checks["foundation"]["partial_criteria"] = {
+            "C01-AC01": "Unrelated coverage."
+        }
+        self.assertIn("spec-checks", self.codes())
+
     def test_failed_check_missing_environment_and_changed_checkout(self):
         self.repo.checks["foundation"]["command"] = [
             "{python}",

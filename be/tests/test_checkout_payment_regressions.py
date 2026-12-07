@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 
@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.auth.rbac_models import UserProfile
-from app.bars_and_restaurants.models.relational_models import UserDocument, Order, Menu, MenuItem
+from app.bars_and_restaurants.models.relational_models import UserDocument, Order, Menu, MenuItem, Bar
 from app.bars_and_restaurants.models.cart_models import Cart, CartItem
 from app.payment import routes
 from app.payment.models import PaymentCard, IdempotencyKey
@@ -153,6 +153,83 @@ async def test_deferred_checkout_resume_and_retry_preserve_one_order(client, aut
     assert pending.json()["order_id"] == data["order_id"]
     assert pending.json()["bar_id"] == data["bar_id"]
     assert len(await test_database.fetch_all(Order.__table__.select())) == 1
+
+
+async def test_customer_checkin_to_pix_confirmation(
+    client, auth_headers, payer, test_bar_in_db, cart_ready, dpe, monkeypatch,
+):
+    from app.bars_and_restaurants.routes import cart
+    from app.bars_and_restaurants.services import checkin
+    from app.payment.dpe_client import DPE_SERVICE_SECRET
+
+    monkeypatch.setattr(checkin, "database", test_database)
+    monkeypatch.setattr(cart, "require_active_checkin", checkin.require_active_checkin)
+    bar_id = test_bar_in_db["id"]
+    await test_database.execute(
+        Bar.__table__.update().where(Bar.id == bar_id)
+        .values(latitude=-19.9395582, longitude=-43.9356845, location_method="table_number")
+    )
+    checkout = {"order_type": "dine_in", "payment_method": "pix", "defer_payment": True}
+    headers = {**auth_headers, "X-Idempotency-Key": "journey-checkout"}
+    denied = await client.post("/cart/checkout", json=checkout, headers=headers)
+    assert denied.status_code == 422, denied.text
+    assert denied.json()["details"]["checkin"] == ["required"]
+    dpe.charge.assert_not_called()
+
+    confirmed = await client.post(
+        "/checkins",
+        json={
+            "bar_id": bar_id,
+            "latitude": -19.9395582,
+            "longitude": -43.9356845,
+            "measured_at": datetime.now(timezone.utc).isoformat(),
+            "table_number": "5",
+        },
+        headers=auth_headers,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    order = await client.post(
+        "/cart/checkout",
+        json=checkout,
+        headers=headers,
+    )
+    assert order.status_code == 201, order.text
+    order_id = order.json()["order_id"]
+    dpe.charge.return_value = {**dpe.charge.return_value, "amount": 22.0}
+    charge = await client.post(
+        "/payments/v2/charge",
+        json={
+            "order_id": order_id,
+            "bar_id": bar_id,
+            "amount": 22.0,
+            "currency": "BRL",
+            "payment_method": {"type": "pix"},
+        },
+        headers={**auth_headers, "X-Idempotency-Key": "journey-payment"},
+    )
+    assert charge.status_code == 200, charge.text
+    assert charge.json()["status"] == "pending"
+    assert charge.json()["pix_copia_e_cola"] == "sandbox_payload"
+    query = Order.__table__.select().where(Order.id == order_id)
+    stored = await test_database.fetch_one(query)
+    assert stored["payment_status"] == "pending"
+    assert stored["location_identifier"] == "5"
+
+    event = {
+        "event": "payment.succeeded",
+        "payment_id": charge.json()["payment_id"],
+        "order_id": str(order_id),
+        "status": "succeeded",
+        "amount_cents": 2200,
+        "currency": "BRL",
+    }
+    for _ in range(2):
+        webhook = await client.post(
+            "/payments/webhook", json=event, headers={"X-Service-Auth": DPE_SERVICE_SECRET},
+        )
+        assert webhook.status_code == 200, webhook.text
+    assert (await test_database.fetch_one(query))["payment_status"] == "paid"
+    assert dpe.charge.await_count == 1
 
 
 async def test_missing_document_keeps_cart_and_creates_no_order(client, auth_headers, payer, cart_ready, dpe):

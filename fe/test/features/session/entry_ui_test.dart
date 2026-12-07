@@ -39,6 +39,8 @@ class _Usecase extends Mock implements SessionUsecase {}
 class _OnboardingRepository extends Mock implements OnboardingRepository {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late ThemeCubit theme;
   late LocaleCubit locale;
   late _Session session;
@@ -46,6 +48,11 @@ void main() {
   late _OnboardingRepository onboarding;
   late SessionState ready;
   setUpAll(() async {
+    final previousRuntimeFetching = GoogleFonts.config.allowRuntimeFetching;
+    GoogleFonts.config.allowRuntimeFetching = false;
+    addTearDown(() {
+      GoogleFonts.config.allowRuntimeFetching = previousRuntimeFetching;
+    });
     if (const bool.fromEnvironment('DOBAR_CAPTURE_ENTRY')) {
       for (final family in ['Inter', 'Oswald']) {
         final data = ByteData.sublistView(
@@ -74,9 +81,16 @@ void main() {
           ))
           .load();
     }
+
+    // Finish font registration before the first frame so text metrics stay
+    // stable while the widget test pumps through the theme transitions.
+    await GoogleFonts.pendingFonts([
+      barzTextTheme,
+      GoogleFonts.oswald(fontWeight: FontWeight.w500),
+      GoogleFonts.oswald(fontWeight: FontWeight.w600),
+    ]);
   });
   setUp(() async {
-    GoogleFonts.config.allowRuntimeFetching = false;
     SharedPreferences.setMockInitialValues({'app_locale': 'pt'});
     final prefs = await SharedPreferences.getInstance();
     theme = ThemeCubit(AppSharedPrefs(prefs));

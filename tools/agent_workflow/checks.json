@@ -7,6 +7,87 @@
       "timeout": 60,
       "purpose": "Spec coverage, metadata, references, dependencies, and skill discovery; does not verify product behavior."
     },
+    "flutter-c01": {
+      "command": [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--reporter",
+        "expanded",
+        "test/features/authentication/presentation/pages/login_page_test.dart",
+        "test/features/authentication/presentation/pages/sms_validation_test.dart"
+      ],
+      "cwd": "fe",
+      "timeout": 300,
+      "partial_criteria": {
+        "C01-AC01": "Login renders and incomplete SMS input cannot be submitted."
+      }
+    },
+    "flutter-c05": {
+      "command": [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--reporter",
+        "expanded",
+        "test/features/checkin/checkin_screen_test.dart",
+        "test/features/checkin/checkin_session_test.dart",
+        "test/features/checkin/checkin_profile_identity_test.dart",
+        "test/features/location/debug_location_test.dart"
+      ],
+      "cwd": "fe",
+      "timeout": 300,
+      "partial_criteria": {
+        "C05-AC02": "Local session gating and table forwarding.",
+        "C05-AC03": "QR/link parsing and table selection.",
+        "C05-AC04": "Local session ownership and cached profile identity."
+      }
+    },
+    "flutter-c09": {
+      "command": [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--reporter",
+        "expanded",
+        "test/features/payments/pix_modal_widget_test.dart",
+        "test/features/payments/checkout_recovery_test.dart",
+        "test/features/payments/checkout_wire_contract_test.dart"
+      ],
+      "cwd": "fe",
+      "timeout": 300,
+      "partial_criteria": {
+        "C09-AC02": "Synthetic payload, clipboard and displayed amount.",
+        "C09-AC03": "Expired instructions disappear and the copy action is removed."
+      }
+    },
+    "flutter-b08": {
+      "command": [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--reporter",
+        "expanded",
+        "test/features/session/presentation/invitation_screen_test.dart",
+        "test/features/session/presentation/cubit/invitation_cubit_test.dart",
+        "test/features/session/invitation_links_test.dart"
+      ],
+      "cwd": "fe",
+      "timeout": 300,
+      "partial_criteria": {
+        "B08-AC02": "Safe wrong-account UI and local error handling.",
+        "B08-AC05": "Localized terminal states and local error handling.",
+        "B08-AC08": "Local canonical and legacy link parsing."
+      }
+    },
+    "browser-b08-storage": {
+      "command": ["flutter", "test", "--no-pub", "--platform", "chrome", "test/features/session/invitation_storage_web_test.dart"],
+      "cwd": "fe",
+      "timeout": 300,
+      "partial_criteria": {
+        "B08-AC08": "A fresh intent store restores the case-sensitive code from browser session storage and can clear it."
+      }
+    },
     "workflow-tests": {
       "command": ["{python}", "-m", "unittest", "discover", "-s", "tools/agent_workflow/tests", "-v"],
       "cwd": ".",

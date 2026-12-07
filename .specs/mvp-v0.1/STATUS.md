@@ -2,6 +2,8 @@
 
 This snapshot reflects the spec metadata and delivery notes in the current checkout, not an independent audit. Follow each journey link for implementation evidence, acceptance criteria, and remaining work. `ready` means ready for work, not implemented; `done` is a delivery claim, not verification. Provider, device, deployment and end-to-end checks require separate evidence.
 
+C01, C05, C09 and B08 have [runnable Flutter checks](../../fe/test/JOURNEY_AUTOMATION.md) with scoped acceptance evidence in their verification reports. The same guide links the visual baselines and isolated backend runs. Full product E2E, provider and native-device checks remain open where listed in each spec.
+
 | Journey | Priority | Delivery | Verification | Delivery note |
 |---|---|---|---|---|
 | [C01 — Customer authentication and onboarding](C01-customer-authentication.md) | P0 | ready | unverified | Delivery: ready for planning/implementation, subject to listed dependencies. Verification: unverified. Source inspection is the only evidence so far; no product E2E/provider/device checks have run. A passing foundation check validates artifact structure only. Independent verifier must assess every criterion before changing verification status. |

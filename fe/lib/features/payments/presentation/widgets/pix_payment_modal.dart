@@ -5,6 +5,7 @@ import 'package:barz/features/payments/domain/models/payment_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -13,8 +14,13 @@ enum PixPaymentResult { approved, cancelled, timeout }
 
 class PixPaymentModal extends StatefulWidget {
   final PixPaymentResponse pixPayment;
+  final DateTime Function() now;
 
-  const PixPaymentModal({super.key, required this.pixPayment});
+  const PixPaymentModal({
+    super.key,
+    required this.pixPayment,
+    this.now = DateTime.now,
+  });
 
   /// Shows the Pix payment modal and waits for the result.
   /// Returns PixPaymentResult.approved on successful payment,
@@ -27,7 +33,7 @@ class PixPaymentModal extends StatefulWidget {
     return showGeneralDialog<PixPaymentResult>(
       context: context,
       barrierDismissible: false, // User must complete or explicitly cancel
-      barrierLabel: 'Pix Payment',
+      barrierLabel: AppLocalizations.of(context)!.payment_pix_title,
       barrierColor: Colors.black.withValues(alpha: 0.7),
       transitionDuration: const Duration(milliseconds: 300),
       pageBuilder: (ctx, anim1, anim2) => Align(
@@ -66,8 +72,8 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
   @override
   void initState() {
     super.initState();
-    _remainingTime = widget.pixPayment.expiresAt.difference(DateTime.now());
-    _startCountdown();
+    _remainingTime = _timeUntilExpiry();
+    if (_remainingTime > Duration.zero) _startCountdown();
   }
 
   @override
@@ -76,14 +82,15 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
     super.dispose();
   }
 
+  Duration _timeUntilExpiry() =>
+      widget.pixPayment.expiresAt.difference(widget.now());
+
   void _startCountdown() {
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted) {
         setState(() {
-          _remainingTime = widget.pixPayment.expiresAt.difference(
-            DateTime.now(),
-          );
-          if (_remainingTime.isNegative) {
+          _remainingTime = _timeUntilExpiry();
+          if (_remainingTime <= Duration.zero) {
             _timer?.cancel();
             _timer = null;
           }
@@ -93,6 +100,10 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
   }
 
   void _copyBrCode(BuildContext context) {
+    if (_timeUntilExpiry() <= Duration.zero) {
+      setState(() => _remainingTime = Duration.zero);
+      return;
+    }
     final l10n = AppLocalizations.of(context)!;
     Clipboard.setData(ClipboardData(text: widget.pixPayment.copyPaste));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -116,9 +127,8 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
   Widget build(BuildContext context) {
     final dobar = context.dobarColors;
     final l10n = AppLocalizations.of(context)!;
-    final minutesLeft = _remainingTime.isNegative
-        ? 0
-        : _remainingTime.inMinutes.clamp(0, 60);
+    final expired = _remainingTime <= Duration.zero;
+    final minutesLeft = _remainingTime.inMinutes.clamp(0, 60);
 
     return Container(
       width: double.infinity,
@@ -175,7 +185,9 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
                       ),
                     ),
                     Text(
-                      l10n.payment_pix_expires(minutesLeft),
+                      expired
+                          ? l10n.payment_pix_expired
+                          : l10n.payment_pix_expires(minutesLeft),
                       style: const TextStyle(
                         color: Colors.orangeAccent,
                         fontSize: 13,
@@ -228,96 +240,104 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
           const SizedBox(height: 24),
 
           // QR Code
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
+          if (!expired)
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: QrImageView(
+                        data: widget.pixPayment.qrCode,
+                        version: QrVersions.auto,
+                        size: 220,
+                        backgroundColor: Colors.white,
+                      ),
                     ),
-                    child: QrImageView(
-                      data: widget.pixPayment.qrCode,
-                      version: QrVersions.auto,
-                      size: 220,
-                      backgroundColor: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    l10n.payment_pix_copy_hint,
-                    style: TextStyle(color: dobar.labelSecondary, fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: barzDark,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: dobar.surfaceElevated),
-                    ),
-                    child: Text(
-                      widget.pixPayment.copyPaste,
+                    const SizedBox(height: 24),
+                    Text(
+                      l10n.payment_pix_copy_hint,
                       style: TextStyle(
                         color: dobar.labelSecondary,
-                        fontSize: 11,
-                        fontFamily: 'monospace',
+                        fontSize: 13,
                       ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: barzDark,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: dobar.surfaceElevated),
+                      ),
+                      child: Text(
+                        widget.pixPayment.copyPaste,
+                        style: GoogleFonts.jetBrainsMono(
+                          color: dobar.labelSecondary,
+                          fontSize: 11,
+                        ),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                ),
               ),
             ),
-          ),
 
           // CTA
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: GestureDetector(
-              onTap: () => _copyBrCode(context),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [pixGreen, pixGreenDark],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: pixGreen.withValues(alpha: 0.3),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
+          if (!expired)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: GestureDetector(
+                onTap: () => _copyBrCode(context),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [pixGreen, pixGreenDark],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(LucideIcons.copy, color: Colors.white, size: 18),
-                    const SizedBox(width: 10),
-                    Text(
-                      l10n.payment_pix_copy_button,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: pixGreen.withValues(alpha: 0.3),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        LucideIcons.copy,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        l10n.payment_pix_copy_button,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

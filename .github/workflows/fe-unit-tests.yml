@@ -52,3 +52,6 @@ jobs:
 
       - name: Run tests
         run: flutter test test/core/ test/features/ --reporter expanded
+
+      - name: Check invitation session storage in Chrome
+        run: flutter test --no-pub --platform chrome test/features/session/invitation_storage_web_test.dart --reporter expanded

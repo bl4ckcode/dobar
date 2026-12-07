@@ -21,6 +21,20 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: dobar_test
+          POSTGRES_USER: dobar_test
+          POSTGRES_PASSWORD: dobar_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U dobar_test -d dobar_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: be
@@ -42,7 +56,7 @@ jobs:
           pip install -e "../dpe[all]"
       
       - name: Run tests
-        run: pytest tests/ --no-cov -q
+        run: pytest tests/ --no-cov -q --junitxml=journey-test-results.xml
         env:
           DATABASE_URL: sqlite:///./test.db
           MONGO_URI: mongodb://localhost:27017/test
@@ -50,3 +64,13 @@ jobs:
           FIREBASE_CREDENTIALS_JSON: '{"type": "service_account", "project_id": "test"}'
           TESTING: "true"
           REDIS_URL: "memory://"
+          CHECKIN_TEST_DATABASE_URL: postgresql://dobar_test:dobar_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/dobar_test
+          ENTRY_TEST_DATABASE_URL: postgresql://dobar_test:dobar_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/dobar_test
+          PAYMENT_TEST_DATABASE_URL: postgresql://dobar_test:dobar_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/dobar_test
+
+      - name: Upload backend test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: be/journey-test-results.xml

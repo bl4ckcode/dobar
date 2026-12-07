@@ -1,3 +1,5 @@
+import '../../../../support/journey_golden.dart';
+
 import 'package:barz/core/design/design_system.dart';
 import 'package:barz/core/services/biometry_service.dart';
 import 'package:barz/core/utils/injections.dart';
@@ -33,9 +35,11 @@ void main() {
   testWidgets('mounts as the initial route without inherited-widget errors', (
     tester,
   ) async {
+    await prepareJourneyGolden(tester);
     await tester.pumpWidget(
       MaterialApp(
         theme: getBarzLightTheme(),
+        locale: const Locale('pt'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: const LoginPage(),
@@ -45,5 +49,23 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(LoginPage), findsOneWidget);
+    if (journeyGoldensEnabled) {
+      final context = tester.element(find.byType(LoginPage));
+      await tester.runAsync(() async {
+        await Future.wait([
+          for (final path in [
+            'assets/icons/dobar-logo.png',
+            'assets/icons/cocktail-ghost.png',
+            'assets/icons/google.png',
+          ])
+            precacheImage(AssetImage(path), context),
+        ]);
+      });
+    }
+    await expectJourneyGolden(
+      tester,
+      find.byType(Scaffold),
+      'login_empty_light',
+    );
   });
 }

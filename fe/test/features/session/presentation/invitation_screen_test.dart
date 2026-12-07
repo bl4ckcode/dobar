@@ -1,3 +1,5 @@
+import '../../../support/journey_golden.dart';
+
 import 'package:barz/core/utils/injections.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
@@ -31,6 +33,7 @@ void main() {
     (const InvitationRevoked(code: 'code'), 'Este convite foi cancelado.'),
   ]) {
     testWidgets('B08: displays ${entry.$1.runtimeType} safely', (tester) async {
+      await prepareJourneyGolden(tester, size: const Size(1000, 800));
       final cubit = _InvitationCubit();
       when(() => cubit.state).thenReturn(entry.$1);
       when(
@@ -49,6 +52,11 @@ void main() {
         ),
       );
       await tester.pump();
+      await expectJourneyGolden(
+        tester,
+        find.byType(Scaffold),
+        'invitation_${entry.$1.runtimeType}_light',
+      );
       expect(find.text(entry.$2), findsOneWidget);
       expect(find.text('Bar Teste'), findsNothing);
     });

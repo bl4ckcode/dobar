@@ -555,7 +555,7 @@ class _LegalText extends StatelessWidget {
         textAlign: TextAlign.center,
         text: TextSpan(
           text: l10n.login_legal_prefix,
-          style: TextStyle(
+          style: barzFontFamily.copyWith(
             color: colors.labelSecondary,
             fontSize: 11,
             height: 1.5,

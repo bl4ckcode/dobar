@@ -11,7 +11,7 @@ implementation_roles: ["frontend", "backend"]
 skills: ["dobar-spec", "dobar-frontend", "dobar-backend"]
 delivery_status: "ready"
 verification_status: "unverified"
-checks: ["foundation", "product-e2e", "native-device"]
+checks: ["foundation", "flutter-c05", "product-e2e", "native-device"]
 ---
 
 # C05: Location and table check-in
@@ -51,6 +51,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 - **C05-AC04** — Authenticated check-in survives supported resume/reopen behavior, and stale location, denied permission or incompatible venue/table returns a recoverable state. Opening with a cached valid token hydrates the authenticated account ID into the shared session and permits check-in confirmation without requiring another login.
 
 ## Validation scenarios and evidence
+
+The [isolated HTTP journey](../../be/tests/test_checkout_payment_regressions.py) exercises checkout rejection before check-in, venue and table selection, and subsequent checkout. The [snapshot suite](../../fe/test/JOURNEY_AUTOMATION.md) captures the Portuguese check-in entry at phone width.
 
 [Check-in screen](../../fe/test/features/checkin/checkin_screen_test.dart) and [session tests](../../fe/test/features/checkin/checkin_session_test.dart) cover initial rendering and selected local session behavior; they do not replace distance-boundary, device or product E2E checks.
 

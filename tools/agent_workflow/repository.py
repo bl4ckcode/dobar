@@ -310,6 +310,15 @@ class Repository:
             for check in checks:
                 if check not in self.checks:
                     fail("spec-checks", spec.path, f"Unknown check: {check}")
+                    continue
+                scope = self.checks[check].get("partial_criteria", {})
+                if not isinstance(scope, dict) or any(
+                    criterion not in spec.criteria
+                    or not isinstance(description, str)
+                    or not description.strip()
+                    for criterion, description in scope.items()
+                ):
+                    fail("spec-checks", spec.path, f"Invalid criterion scope for {check}")
             if not spec.criteria:
                 fail("acceptance", spec.path, "No stable acceptance criteria found")
 

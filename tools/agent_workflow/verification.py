@@ -160,6 +160,10 @@ def verify(repo: Repository, spec_id: str, skip=None):
                 "reason": "Checkout changed during verification; inspect changes and rerun",
             }
         )
+    for result in results:
+        scope = repo.checks.get(result["check"], {}).get("partial_criteria")
+        if scope:
+            result["partial_criteria"] = scope
     states = {result["status"] for result in results}
     status = (
         "failed"

@@ -11,7 +11,7 @@ implementation_roles: ["frontend", "backend", "payments"]
 skills: ["dobar-spec", "dobar-frontend", "dobar-backend", "dobar-payments"]
 delivery_status: "ready"
 verification_status: "unverified"
-checks: ["foundation", "product-e2e", "provider-sandbox", "native-device"]
+checks: ["foundation", "flutter-c09", "product-e2e", "provider-sandbox", "native-device"]
 ---
 
 # C09: Brazilian Pix checkout
@@ -50,7 +50,9 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE contract](..
 
 ## Validation scenarios and evidence
 
-[Pix modal widget test](../../fe/test/features/payments/pix_modal_widget_test.dart) checks the displayed amount, visible QR widget and copied payload with test data; it does not decode the QR or prove a provider charge. Inspection: [Pix modal](../../fe/lib/features/payments/presentation/widgets/pix_payment_modal.dart) continues offering copy after expiry, contrary to C09-AC03; a corrective implementation and regression test remain needed.
+The [isolated HTTP journey](../../be/tests/test_checkout_payment_regressions.py) exercises pending and paid state through FastAPI with a fake payment engine, including duplicate callback delivery. The [snapshot suite](../../fe/test/JOURNEY_AUTOMATION.md) captures pending and expired Pix instructions.
+
+[Pix modal widget test](../../fe/test/features/payments/pix_modal_widget_test.dart) checks the displayed amount, visible QR widget and copied payload with test data; it does not decode the QR or prove a provider charge. The same suite advances the clock to provider expiry and verifies the Pix modal removes the QR and copy action (C09-AC03). Provider retry and reconciliation still require separate evidence.
 
 - Compare copied payload with decoded QR, verify provider charge association, simulate expiry and signed sandbox confirmation, duplicate webhook, browser preflight and downstream timeout.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
