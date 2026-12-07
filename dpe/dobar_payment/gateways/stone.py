@@ -118,6 +118,18 @@ def _validation_reason(error: APIException) -> str:
     return ", ".join(entries)
 
 
+PIX_DEFAULT_EXPIRES_IN = 3600  # seconds
+
+
+def _pix_default_expires_in() -> int:
+    """Seconds a Pix charge stays payable; PAGARME_PIX_EXPIRES_IN overrides (60..86400)."""
+    try:
+        value = int(os.getenv("PAGARME_PIX_EXPIRES_IN", ""))
+    except ValueError:
+        return PIX_DEFAULT_EXPIRES_IN
+    return value if 60 <= value <= 86400 else PIX_DEFAULT_EXPIRES_IN
+
+
 def _sdk_omit_none(value: Any) -> Any:
     """Mark unset SDK model fields as omitted.
 
@@ -379,6 +391,10 @@ class StonePaymentGateway(PaymentGateway):
             kwargs["expires_in"] = pm["expires_in"]
         if "expires_at" in pm:
             kwargs["expires_at"] = pm["expires_at"]
+        if not kwargs:
+            # Pagar.me rejects a Pix payment with neither expires_in nor expires_at
+            # (422 on payments[0].pix.expires_at). Default matches the standalone Pix path.
+            kwargs["expires_in"] = _pix_default_expires_in()
         if "additional_information" in pm:
             kwargs["additional_information"] = [
                 PixAdditionalInformation(name=i.get("name", ""), value=i.get("value", ""))

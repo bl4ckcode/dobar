@@ -156,6 +156,23 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("supersecretvalue", line)
         self.assertNotIn("oops", line)
 
+    async def test_pix_always_sends_an_expiry(self):
+        # Pagar.me answers 422 on payments[0].pix.expires_at when none is sent.
+        cases = [
+            ({}, {}, {"expires_in": 3600}),
+            ({}, {"PAGARME_PIX_EXPIRES_IN": "1800"}, {"expires_in": 1800}),
+            ({}, {"PAGARME_PIX_EXPIRES_IN": "5"}, {"expires_in": 3600}),
+            ({"expires_in": 900}, {"PAGARME_PIX_EXPIRES_IN": "1800"}, {"expires_in": 900}),
+        ]
+        for extra, env, expected in cases:
+            transport = _Transport(200, PIX_ORDER)
+            with patch.dict("os.environ", env):
+                await self._charge(
+                    self._gateway("sk_test_abc"), transport, {"type": "pix", **extra}
+                )
+            pix = json.loads(transport.calls[0]["data"])["payments"][0]["pix"]
+            self.assertEqual(pix, expected)
+
     async def test_customer_without_phone_omits_phones(self):
         transport = _Transport(200, PIX_ORDER)
         customer = {k: v for k, v in CUSTOMER.items() if k != "phone"}
