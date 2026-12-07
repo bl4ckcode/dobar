@@ -31,7 +31,7 @@ flutter test --dart-define=DOBAR_GOLDENS=true \
 
 Add `--update-goldens` to generate new baselines, then review the changed PNGs under each suite's `goldens/` directory. GitHub Actions provides a manually triggered **Flutter Journey Snapshots** comparison on the same Flutter version and macOS major version. Failed comparisons can upload images of the expected, actual and differing pixels.
 
-The bundled [Inter](../assets/journey_fonts/inter-OFL.txt), [Oswald](../assets/journey_fonts/oswald-OFL.txt) [Space Grotesk](../assets/journey_fonts/spacegrotesk-OFL.txt) and [JetBrains Mono](../assets/journey_fonts/jetbrainsmono-OFL.txt) font files match the SHA-256 values in `google_fonts` 8.2.1 and retain their upstream licenses.
+The bundled [Inter](../assets/journey_fonts/inter-OFL.txt), [Oswald](../assets/journey_fonts/oswald-OFL.txt) [Space Grotesk](../assets/journey_fonts/spacegrotesk-OFL.txt) and [JetBrains Mono](../assets/journey_fonts/jetbrainsmono-OFL.txt) font files match the SHA-256 values in `google_fonts` 8.2.1 and retain their upstream licenses. JetBrains Mono is bundled in Regular and Light (`JetBrainsMono-Light.ttf`, SHA-256 `0623d0562debca9e5d97996af1de5e98f672a20f2ee6085cec86cd6a77ec3595`) because the check-in time display requests weight 300. Every font weight requested on a golden-captured screen needs a matching bundled file.
 
 ## Isolated backend journeys
 
