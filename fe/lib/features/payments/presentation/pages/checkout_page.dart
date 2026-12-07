@@ -84,6 +84,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
   int? _cachedBarId;
   CheckoutResult? _checkoutResult;
   String? _paymentAttemptKey;
+  // Debug test-card token, kept with _paymentAttemptKey: the backend fingerprints
+  // the token, so a retry of the same attempt must reuse it.
+  String? _debugCardToken;
   bool _pixModalOpen = false;
   String? _pollingPaymentId;
   bool _resumePaymentAfterDocument = true;
@@ -144,8 +147,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final customer = json['customer_info'];
     if (customer is Map) {
       final doc = (customer['document'] ?? '').toString();
+      final phone = customer['phone']?.toString();
       json['customer_info'] = {
-        ...customer,
+        'name': '<redacted>',
+        'email': '<redacted>',
+        // Digits replaced, punctuation and length kept: enough to spot a
+        // malformed number without exposing it.
+        if (phone != null) 'phone': phone.replaceAll(RegExp(r'\d'), '9'),
         'document': doc.length > 2
             ? '${'*' * (doc.length - 2)}${doc.substring(doc.length - 2)}'
             : doc,
@@ -666,16 +674,23 @@ class _CheckoutPageState extends State<CheckoutPage> {
   ) async {
     String? debugCardToken;
     if (paymentType == PaymentType.credit && _debugTestCardActive) {
-      debugCardToken = await _debugTestCardToken();
+      debugCardToken = _debugCardToken ??= await _debugTestCardToken();
       if (!mounted) return;
-      if (debugCardToken == null) {
+      final hasSavedCard = int.tryParse(_selectedCardId ?? '') != null;
+      if (debugCardToken == null && !hasSavedCard) {
         setState(() => _isProcessing = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Debug: could not tokenize the Pagar.me test card'),
+            content: Text(
+              'Debug: test card unavailable. Run with '
+              '--dart-define=PAGARME_PUBLIC_KEY=pk_test_... or pick a saved card',
+            ),
           ),
         );
         return;
+      }
+      if (debugCardToken == null) {
+        debugPrint('[checkout] test card unavailable; using the saved card');
       }
     }
 
@@ -783,6 +798,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
     if (transaction?.isFailed == true && matches) {
       _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+      _debugCardToken = null;
       _pixPollTimer?.cancel();
       if (_pixModalOpen) {
         Navigator.of(
@@ -841,6 +857,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (const {400, 402, 422}.contains(state.paymentFailureStatus) &&
           expectedOrder != null) {
         _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+        _debugCardToken = null;
       }
       _pixPollTimer?.cancel();
       if (_pixModalOpen) {

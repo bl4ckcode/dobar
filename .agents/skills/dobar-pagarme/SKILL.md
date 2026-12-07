@@ -54,7 +54,7 @@ Flutter → BE `POST /payments/v2/charge/{order_id}` ([order_payments.py](../../
 | `PagarMe charge failed (AuthValidationException)` | No auth header was built | Check the key is present and the client was built by `_get_pagarme_client` |
 | `PagarMe API error status=401` → `GATEWAY_UNAVAILABLE` | Wrong or revoked key | Compare the startup `key=` line with the dashboard key |
 | `PagarMe API error status=404` | Wrong host or path; `sdx-api` has no `/orders` | Check `base=` is `https://api.pagar.me/core/v5` and `PAGARME_BASE_URL` is unset |
-| `status=400/422` → `VALIDATION_ERROR` | Pagar.me rejected the payload (document, phone, address) | Inspect the payload shape in a test; never log the body (it contains PII) |
+| `status=400/422` → `VALIDATION_ERROR` | Pagar.me rejected the payload (document, phone, address) | Read the `PagarMe rejection reason:` line (`field.path=invalid\|required\|not_enabled\|other`). It never contains provider text; never log the body (it contains PII) |
 | `ERR_NOT_CONFIGURED` / gateway missing | No accepted secret name is set | Set `PAGARME_USERNAME` in Fly secrets for the DPE app |
 
 Log exception types and status codes only. SDK exception messages and provider bodies include customer data.
