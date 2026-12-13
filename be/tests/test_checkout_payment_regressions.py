@@ -135,6 +135,19 @@ async def cart_ready(payer, test_bar_in_db, monkeypatch):
     return cart_id
 
 
+async def test_checkout_rounds_discount_and_total_to_cents(client, auth_headers, payer, cart_ready, dpe, monkeypatch):
+    from app.bars_and_restaurants.routes import cart
+    from app.bars_and_restaurants.services import discounts
+    monkeypatch.setattr(cart, "get_dpe_client", lambda: dpe)
+    monkeypatch.setattr(discounts, "calculate_progressive_discount", AsyncMock(return_value={"percentage": 0.0333}))
+    body = {"order_type": "dine_in", "payment_method": "pix", "defer_payment": True}
+    response = await client.post("/cart/checkout", json=body, headers={**auth_headers, "X-Idempotency-Key": "round-cents"})
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["discount"] == 0.67
+    assert data["total"] == 19.33
+
+
 async def test_deferred_checkout_resume_and_retry_preserve_one_order(client, auth_headers, payer, cart_ready, dpe, monkeypatch):
     from app.bars_and_restaurants.routes import cart
     monkeypatch.setattr(cart, "get_dpe_client", lambda: dpe)

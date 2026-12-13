@@ -5,7 +5,7 @@ Cart management routes.
 from fastapi import APIRouter, Depends, status, Header
 from sqlalchemy import and_
 from typing import List, Optional
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from datetime import datetime, timedelta
 import uuid
 import hashlib
@@ -417,7 +417,9 @@ async def checkout(
         if checkout_request.order_type == "delivery":
             delivery_fee = Decimal("5.00")
         
-        total = subtotal + tax + tip + delivery_fee - discount
+        cents = Decimal("0.01")
+        discount = discount.quantize(cents, rounding=ROUND_HALF_UP)
+        total = (subtotal + tax + tip + delivery_fee - discount).quantize(cents, rounding=ROUND_HALF_UP)
         
         # Normalize payment method - handle both "pix" and "__pix__" formats
         payment_method_normalized = checkout_request.payment_method

@@ -476,13 +476,23 @@ class StonePaymentGateway(PaymentGateway):
                         result["card_last_four"] = getattr(card, "last_four_digits", None)
                         result["card_brand"] = getattr(card, "brand", None)
         if result["status"] == "failed":
+            tx = None
+            if charges and len(charges) > 0:
+                tx = getattr(charges[0], "last_transaction", None)
+            gateway_response = getattr(tx, "gateway_response", None)
+            antifraud = getattr(tx, "antifraud_response", None)
+            errors = getattr(gateway_response, "errors", None)
             _logger.warning(
                 "PagarMe charge failed: order_status=%s charge_status=%s "
-                "transaction_status=%s acquirer_return_code=%s",
+                "transaction_status=%s acquirer_return_code=%s "
+                "gateway_code=%s gateway_error_count=%s antifraud_status=%s",
                 result.get("order_status"),
                 result.get("charge_status"),
                 result.get("transaction_status"),
                 result.get("acquirer_return_code"),
+                getattr(gateway_response, "code", None),
+                len(errors) if isinstance(errors, list) else None,
+                getattr(antifraud, "status", None),
             )
         return result
 
