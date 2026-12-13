@@ -475,6 +475,15 @@ class StonePaymentGateway(PaymentGateway):
                     if card and isinstance(getattr(card, "last_four_digits", None), str):
                         result["card_last_four"] = getattr(card, "last_four_digits", None)
                         result["card_brand"] = getattr(card, "brand", None)
+        if result["status"] == "failed":
+            _logger.warning(
+                "PagarMe charge failed: order_status=%s charge_status=%s "
+                "transaction_status=%s acquirer_return_code=%s",
+                result.get("order_status"),
+                result.get("charge_status"),
+                result.get("transaction_status"),
+                result.get("acquirer_return_code"),
+            )
         return result
 
     def _normalize_charge(self, response: Any, method: str) -> Dict[str, Any]:

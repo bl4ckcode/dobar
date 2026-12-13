@@ -149,6 +149,11 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
     }
   }
 
+  String _lastFour(String value) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    return digits.length <= 4 ? digits : digits.substring(digits.length - 4);
+  }
+
   Future<void> _handleConfirm() async {
     if (_tokenizing) return;
     setState(() {
@@ -678,9 +683,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
           Text(
             l10n.payment_card_summary(
               _detectBrand(_cardNumber),
-              _cardNumber
-                  .replaceAll(' ', '')
-                  .substring(_cardNumber.replaceAll(' ', '').length - 4),
+              _lastFour(_cardNumber),
               _expiry,
             ),
             style: TextStyle(

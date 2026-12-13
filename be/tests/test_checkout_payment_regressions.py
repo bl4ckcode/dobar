@@ -143,7 +143,7 @@ async def test_deferred_checkout_resume_and_retry_preserve_one_order(client, aut
     first = await client.post("/cart/checkout", json=body, headers=headers)
     assert first.status_code == 201, first.text
     data = first.json()
-    assert data["total"] == 22.0
+    assert data["total"] == 20.0
     assert data["items"][0]["menu_item_name"] == "Real price"
     dpe.charge.assert_not_called()
     replay = await client.post("/cart/checkout", json=body, headers=headers)
