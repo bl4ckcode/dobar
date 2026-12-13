@@ -2,6 +2,7 @@
 class VenueListItem {
   final int id;
   final String name;
+  final String address;
   final double rating;
   final double? distanceMeters; // null without location
   final String? imageUrl;
@@ -14,6 +15,7 @@ class VenueListItem {
   const VenueListItem({
     required this.id,
     required this.name,
+    this.address = '',
     this.rating = 0,
     this.distanceMeters,
     this.imageUrl,
@@ -25,6 +27,7 @@ class VenueListItem {
   factory VenueListItem.fromJson(Map<String, dynamic> json) => VenueListItem(
     id: (json['id'] as num).toInt(),
     name: json['name'] as String? ?? '',
+    address: json['address'] as String? ?? '',
     rating: (json['rating'] as num?)?.toDouble() ?? 0,
     distanceMeters: (json['approximateLocation'] as num?)?.toDouble(),
     imageUrl: (json['image_url'] ?? json['logo_url']) as String?,
@@ -46,7 +49,7 @@ class VenuePage {
 }
 
 class VenueQuery {
-  final String category; // backend value
+  final String? category; // backend value
   final double? latitude;
   final double? longitude;
   final String search;
@@ -57,7 +60,7 @@ class VenueQuery {
   final int limit;
 
   const VenueQuery({
-    required this.category,
+    this.category,
     this.latitude,
     this.longitude,
     this.search = '',
@@ -83,7 +86,7 @@ class VenueQuery {
   );
 
   Map<String, dynamic> toQueryParameters() => {
-    'category': category,
+    if (category != null) 'category': category,
     'limit': limit,
     'offset': offset,
     if (hasLocation) 'latitude': latitude,

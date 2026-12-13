@@ -1,4 +1,5 @@
 import 'package:barz/features/checkin/presentation/checkin_gate.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_event.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -111,6 +112,34 @@ class _WireframeShellState extends State<WireframeShell> {
     }
   }
 
+  void _openCheckin() {
+    final location = context.read<LocationCubit>().state;
+    final fix = location.currentLocation;
+    final latitude = _session.homeLatitude;
+    final longitude = _session.homeLongitude;
+    final bars = _session.homeData?.nearbyBars;
+    final canReuse =
+        location.hasPermission &&
+        fix != null &&
+        latitude != null &&
+        longitude != null &&
+        bars != null &&
+        bars.isNotEmpty &&
+        _session.homeFresh(fix.latitude, fix.longitude);
+    AppRoute.checkin.push(
+      context,
+      extra: canReuse
+          ? CheckinArguments(
+              nearby: FindNearbyBars(
+                latitude: latitude,
+                longitude: longitude,
+                firstPage: bars.map((bar) => bar.toBarModel()).toList(),
+              ),
+            )
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocProvider.value(
@@ -122,9 +151,7 @@ class _WireframeShellState extends State<WireframeShell> {
         child: Scaffold(
           extendBody: true,
           body: _buildTab(_selectedIndex),
-          floatingActionButton: _CenterDockedFab(
-            onPressed: () => AppRoute.checkin.push(context),
-          ),
+          floatingActionButton: _CenterDockedFab(onPressed: _openCheckin),
           floatingActionButtonLocation:
               FloatingActionButtonLocation.centerDocked,
           bottomNavigationBar: BottomAppBar(

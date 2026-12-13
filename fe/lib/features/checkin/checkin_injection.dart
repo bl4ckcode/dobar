@@ -11,6 +11,7 @@ Future<void> initCheckinInjection() async {
   getItInjector.registerLazySingleton<CheckinBloc>(
     () => CheckinBloc(
       barUsecase: getItInjector(),
+      venues: getItInjector(),
       bars: getItInjector(),
       repository: getItInjector(),
       location: getItInjector(),

@@ -22,8 +22,14 @@ import 'package:barz/features/location/presentation/location_permission_explaine
 class CheckinPage extends StatefulWidget {
   final BarModel? initialBar;
   final bool returnOnCheckin;
+  final FindNearbyBars? initialNearby;
 
-  const CheckinPage({super.key, this.initialBar, this.returnOnCheckin = false});
+  const CheckinPage({
+    super.key,
+    this.initialBar,
+    this.returnOnCheckin = false,
+    this.initialNearby,
+  });
 
   @override
   State<CheckinPage> createState() => _CheckinPageState();
@@ -39,7 +45,20 @@ class _CheckinPageState extends State<CheckinPage> {
     if (widget.initialBar != null) {
       bloc.add(SelectBar(widget.initialBar!));
     } else {
+      bloc.add(const ResetCheckin(keepActiveCheckin: true));
       bloc.add(const LoadActiveCheckin());
+      final nearby = widget.initialNearby;
+      if (nearby != null) {
+        bloc.add(nearby);
+      } else if (!bloc.state.isCheckedIn) {
+        final location = context.read<LocationCubit>().state;
+        final fix = location.currentLocation;
+        if (location.hasPermission && fix != null) {
+          bloc.add(
+            FindNearbyBars(latitude: fix.latitude, longitude: fix.longitude),
+          );
+        }
+      }
     }
   }
 
@@ -101,6 +120,8 @@ class _CheckinPageContent extends StatelessWidget {
                 closeIconColor: Theme.of(context).colorScheme.onError,
                 content: Text(
                   switch (state.error) {
+                    'NETWORK_ERROR' when state.step == CheckinStep.nearbyBars =>
+                      l10n.checkin_nearby_load_failed,
                     'CHECKIN_INVALID_QR' => l10n.checkin_invalid_qr,
                     'CHECKIN_TOO_FAR' ||
                     'CHECKIN_DISTANCE_REQUIRED' => l10n.checkin_too_far,
@@ -162,19 +183,6 @@ class _InitialView extends StatefulWidget {
 }
 
 class _InitialViewState extends State<_InitialView> {
-  @override
-  void initState() {
-    super.initState();
-    _checkPermissionAndLoad();
-  }
-
-  Future<void> _checkPermissionAndLoad() async {
-    final locationState = context.read<LocationCubit>().state;
-    if (locationState.hasPermission && locationState.currentLocation != null) {
-      _findNearbyBars(context);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -596,6 +604,7 @@ class _NearbyBarsView extends StatelessWidget {
     final colors = context.dobarColors;
 
     if (state.nearbyBars.isEmpty) {
+      if (state.loadingNearbyPage) return const BarzLoadingWidget();
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -607,7 +616,10 @@ class _NearbyBarsView extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             Text(
-              l10n.checkin_nearby_empty_heading,
+              state.hasMoreNearbyBars
+                  ? l10n.checkin_nearby_load_failed
+                  : l10n.checkin_nearby_empty_heading,
+              textAlign: TextAlign.center,
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -615,6 +627,12 @@ class _NearbyBarsView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            if (state.hasMoreNearbyBars)
+              _GhostButton(
+                onPressed: () =>
+                    context.read<CheckinBloc>().add(const LoadMoreNearbyBars()),
+                label: l10n.retry,
+              ),
             _GhostButton(
               onPressed: () =>
                   context.read<CheckinBloc>().add(const StartQrScan()),
@@ -663,14 +681,26 @@ class _NearbyBarsView extends StatelessWidget {
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            itemCount: state.nearbyBars.length,
+            itemCount:
+                state.nearbyBars.length + (state.hasMoreNearbyBars ? 1 : 0),
             itemBuilder: (context, index) {
+              if (index == state.nearbyBars.length) {
+                if (state.loadingNearbyPage) {
+                  return const Center(child: BarzLoadingWidget(size: 24));
+                }
+                return _GhostButton(
+                  onPressed: () => context.read<CheckinBloc>().add(
+                    const LoadMoreNearbyBars(),
+                  ),
+                  label: l10n.checkin_nearby_load_more,
+                );
+              }
               final bar = state.nearbyBars[index];
               return Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: _BarCard(bar: bar)
                     .animate()
-                    .fadeIn(delay: (index * 100).ms)
+                    .fadeIn(delay: ((index % 10) * 100).ms)
                     .slideX(begin: 0.1, end: 0),
               );
             },
@@ -722,16 +752,18 @@ class _BarCard extends StatelessWidget {
                       color: colors.labelPrimary,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    bar.address,
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 13,
-                      color: colors.labelSecondary,
+                  if (bar.address.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      bar.address,
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 13,
+                        color: colors.labelSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -940,8 +972,9 @@ class _ConfirmCheckinViewState extends State<_ConfirmCheckinView> {
                 const SizedBox(height: 16),
 
                 _GhostButton(
-                  onPressed: () =>
-                      context.read<CheckinBloc>().add(const ResetCheckin()),
+                  onPressed: () => context.read<CheckinBloc>().add(
+                    const CancelCheckinSelection(),
+                  ),
                   label: l10n.cancel,
                 ).animate().fadeIn(delay: 500.ms),
 

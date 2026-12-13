@@ -92,6 +92,20 @@ dart run build_runner build --delete-conflicting-outputs
 flutter run
 ```
 
+To add a card while debugging on localhost, set `PAGARME_PUBLIC_KEY` in the
+environment that launches VS Code. The launch profiles pass it to Flutter.
+For a terminal launch from `fe`, use the same public key:
+
+```bash
+flutter run -d web-server --web-port=8888 \
+  --dart-define=PAGARME_PUBLIC_KEY="$PAGARME_PUBLIC_KEY"
+```
+
+Use the Pagar.me public key for the same account and environment as the payment
+engine. Register the browser origin in Pagar.me if the provider rejects it.
+To opt in to the checkout test card, also pass
+`--dart-define=PAGARME_DEBUG_TEST_CARD=true` with a sandbox public key.
+
 ## Testing
 
 ```bash

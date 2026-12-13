@@ -7,11 +7,17 @@ import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
 import 'package:barz/features/checkin/domain/models/checkin_model.dart';
 import 'package:barz/features/checkin/domain/repositories/checkin_repository.dart';
+import 'package:barz/features/bars/domain/models/bar_model.dart';
+import 'package:barz/features/venues/domain/venue_list_item.dart';
+import 'package:barz/features/venues/domain/venue_repository.dart';
 import 'checkin_event.dart';
 import 'checkin_state.dart';
 
 class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
+  static const _pageSize = 10;
   final BarUsecase barUsecase;
+  final VenueRepository venues;
+  VenueQuery? _nearbyQuery;
   final AbstractBarRepository bars;
   final CheckinRepository repository;
   final LocationUsecase location;
@@ -21,6 +27,7 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
 
   CheckinBloc({
     required this.barUsecase,
+    required this.venues,
     required this.bars,
     required this.repository,
     required this.location,
@@ -47,7 +54,29 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
     );
     on<QrCodeScanned>(_onQrCodeScanned);
     on<FindNearbyBars>(_onFindNearbyBars);
+    on<LoadMoreNearbyBars>((event, emit) async {
+      final query = _nearbyQuery;
+      if (query == null ||
+          state.step != CheckinStep.nearbyBars ||
+          state.loadingNearbyPage ||
+          !state.hasMoreNearbyBars) {
+        return;
+      }
+      await _loadNearbyPage(query, emit);
+    });
     on<SelectBar>(_onSelectBar);
+    on<CancelCheckinSelection>((event, emit) {
+      emit(
+        CheckinState(
+          step: state.nearbyBars.isEmpty
+              ? CheckinStep.initial
+              : CheckinStep.nearbyBars,
+          nearbyBars: state.nearbyBars,
+          hasMoreNearbyBars: state.hasMoreNearbyBars,
+          activeCheckin: state.activeCheckin,
+        ),
+      );
+    });
     on<SetTableNumber>(
       (event, emit) => emit(state.copyWith(tableNumber: event.tableNumber)),
     );
@@ -63,7 +92,14 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
     on<ClearCheckinError>(
       (event, emit) => emit(state.copyWith(clearError: true)),
     );
-    on<ResetCheckin>((event, emit) => emit(const CheckinState()));
+    on<ResetCheckin>((event, emit) {
+      _nearbyQuery = null;
+      emit(
+        CheckinState(
+          activeCheckin: event.keepActiveCheckin ? state.activeCheckin : null,
+        ),
+      );
+    });
   }
 
   Future<bool> refresh({int? barId}) {
@@ -131,32 +167,80 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
     FindNearbyBars event,
     Emitter<CheckinState> emit,
   ) async {
+    final firstPage = event.firstPage.take(_pageSize).toList();
+    final query = VenueQuery(
+      latitude: event.latitude,
+      longitude: event.longitude,
+      maxDistanceKm: 50,
+      offset: firstPage.length,
+      // Look ahead one row because pagination headers can be hidden by CORS.
+      limit: _pageSize + 1,
+    );
+    _nearbyQuery = query;
     emit(
-      state.copyWith(
-        isLoading: true,
+      CheckinState(
+        activeCheckin: state.activeCheckin,
         step: CheckinStep.nearbyBars,
-        clearError: true,
+        nearbyBars: firstPage,
+        hasMoreNearbyBars: firstPage.isEmpty || firstPage.length == _pageSize,
       ),
     );
-    final result = await barUsecase.getNearbyBars(
-      event.latitude,
-      event.longitude,
-      5000,
-    );
-    result.fold(
-      (failure) =>
-          emit(state.copyWith(isLoading: false, error: 'NETWORK_ERROR')),
-      (bars) => emit(state.copyWith(isLoading: false, nearbyBars: bars)),
-    );
+    if (firstPage.isEmpty) await _loadNearbyPage(query, emit);
+  }
+
+  Future<void> _loadNearbyPage(
+    VenueQuery query,
+    Emitter<CheckinState> emit,
+  ) async {
+    emit(state.copyWith(loadingNearbyPage: true, clearError: true));
+    try {
+      final page = await venues.fetch(query);
+      if (!identical(_nearbyQuery, query) ||
+          state.step != CheckinStep.nearbyBars) {
+        return;
+      }
+      final seen = state.nearbyBars.map((bar) => bar.id).toSet();
+      final rows = page.items.take(_pageSize).toList();
+      final bars = rows
+          .where((row) => seen.add(row.id))
+          .map(
+            (row) => BarModel(
+              id: row.id,
+              name: row.name,
+              address: row.address,
+              imageUrl: row.imageUrl,
+              phoneNumber: '',
+              email: '',
+              approximateLocation: row.distanceMeters,
+            ),
+          )
+          .toList();
+      _nearbyQuery = query.copyWith(offset: query.offset + rows.length);
+      emit(
+        state.copyWith(
+          nearbyBars: [...state.nearbyBars, ...bars],
+          loadingNearbyPage: false,
+          hasMoreNearbyBars: page.items.length > _pageSize && bars.isNotEmpty,
+        ),
+      );
+    } on Exception {
+      if (identical(_nearbyQuery, query) &&
+          state.step == CheckinStep.nearbyBars) {
+        emit(state.copyWith(loadingNearbyPage: false, error: 'NETWORK_ERROR'));
+      }
+    }
   }
 
   Future<void> _onSelectBar(SelectBar event, Emitter<CheckinState> emit) async {
+    if (state.loadingNearbyPage) _nearbyQuery = _nearbyQuery?.copyWith();
     final sameBar = state.selectedBar?.id == event.bar.id;
     emit(
       CheckinState(
         selectedBar: event.bar,
         tableNumber: sameBar ? state.tableNumber : null,
         scanResult: sameBar ? state.scanResult : null,
+        nearbyBars: state.nearbyBars,
+        hasMoreNearbyBars: state.hasMoreNearbyBars,
         step: CheckinStep.confirmCheckin,
         isLoading: true,
       ),

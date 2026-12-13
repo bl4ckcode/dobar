@@ -9,8 +9,9 @@
             "request": "launch",
             "type": "dart",
             "deviceId": "web-server",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/../.env"
             ]
         },
         {
@@ -19,8 +20,9 @@
             "type": "dart",
             "flutterMode": "profile",
             "deviceId": "web-server",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/../.env"
             ]
         },
         {
@@ -29,8 +31,9 @@
             "type": "dart",
             "flutterMode": "release",
             "deviceId": "web-server",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/../.env"
             ]
         }
     ]

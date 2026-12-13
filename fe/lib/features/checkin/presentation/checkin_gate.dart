@@ -6,11 +6,17 @@ import 'package:barz/features/bars/domain/models/bar_model.dart';
 import 'package:barz/features/bars/domain/usecases/bar_usecase.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'bloc/checkin_bloc.dart';
+import 'bloc/checkin_event.dart';
 
 class CheckinArguments {
   final BarModel? initialBar;
   final bool returnOnCheckin;
-  const CheckinArguments({this.initialBar, this.returnOnCheckin = false});
+  final FindNearbyBars? nearby;
+  const CheckinArguments({
+    this.initialBar,
+    this.returnOnCheckin = false,
+    this.nearby,
+  });
 }
 
 class CheckinGate {

@@ -6,7 +6,10 @@
             "request": "launch",
             "type": "dart",
             "cwd": "${workspaceFolder}/fe",
-            "program": "${workspaceFolder}/fe/lib/main.dart"
+            "program": "${workspaceFolder}/fe/lib/main.dart",
+            "toolArgs": [
+                "--dart-define-from-file=${workspaceFolder}/.env"
+            ]
         },
         {
             "name": "barz",
@@ -15,8 +18,9 @@
             "cwd": "${workspaceFolder}/fe",
             "deviceId": "web-server",
             "program": "${workspaceFolder}/fe/lib/main.dart",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/.env"
             ]
         },
         {
@@ -27,8 +31,9 @@
             "flutterMode": "profile",
             "deviceId": "web",
             "program": "lib/main.dart",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/.env"
             ]
         },
         {
@@ -39,8 +44,9 @@
             "flutterMode": "release",
             "deviceId": "web",
             "program": "lib/main.dart",
-            "args": [
-                "--web-port=8888"
+            "toolArgs": [
+                "--web-port=8888",
+                "--dart-define-from-file=${workspaceFolder}/.env"
             ]
         }
     ]

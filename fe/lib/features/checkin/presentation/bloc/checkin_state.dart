@@ -22,6 +22,8 @@ class CheckinState extends Equatable {
 
   // Nearby bars for geo-based check-in
   final List<BarModel> nearbyBars;
+  final bool hasMoreNearbyBars;
+  final bool loadingNearbyPage;
 
   // QR scan result
   final QrScanResult? scanResult;
@@ -35,6 +37,8 @@ class CheckinState extends Equatable {
     this.tableNumber,
     this.locationConfig,
     this.nearbyBars = const [],
+    this.hasMoreNearbyBars = false,
+    this.loadingNearbyPage = false,
     this.scanResult,
   });
 
@@ -47,6 +51,8 @@ class CheckinState extends Equatable {
     String? tableNumber,
     LocationConfig? locationConfig,
     List<BarModel>? nearbyBars,
+    bool? hasMoreNearbyBars,
+    bool? loadingNearbyPage,
     QrScanResult? scanResult,
     bool clearError = false,
     bool clearActiveCheckin = false,
@@ -63,6 +69,8 @@ class CheckinState extends Equatable {
       tableNumber: tableNumber ?? this.tableNumber,
       locationConfig: locationConfig ?? this.locationConfig,
       nearbyBars: nearbyBars ?? this.nearbyBars,
+      hasMoreNearbyBars: hasMoreNearbyBars ?? this.hasMoreNearbyBars,
+      loadingNearbyPage: loadingNearbyPage ?? this.loadingNearbyPage,
       scanResult: clearScanResult ? null : (scanResult ?? this.scanResult),
     );
   }
@@ -83,6 +91,8 @@ class CheckinState extends Equatable {
     tableNumber,
     locationConfig,
     nearbyBars,
+    hasMoreNearbyBars,
+    loadingNearbyPage,
     scanResult,
   ];
 }
