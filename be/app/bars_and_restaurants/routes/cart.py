@@ -407,8 +407,9 @@ async def checkout(
 
         discount = max(coupon_discount, progressive_discount_amount) + promotion_discount
         
-        tax_rate = Decimal("0.10")
-        tax = subtotal * tax_rate
+        # No tax is added at checkout; the cart total shown to the customer
+        # must equal the amount charged. Kept as a field for schema compatibility.
+        tax = Decimal("0.00")
         
         tip = Decimal(str(checkout_request.tip)) if checkout_request.tip else Decimal("0.00")
         

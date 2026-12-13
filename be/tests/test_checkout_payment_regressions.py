@@ -143,7 +143,7 @@ async def test_deferred_checkout_resume_and_retry_preserve_one_order(client, aut
     first = await client.post("/cart/checkout", json=body, headers=headers)
     assert first.status_code == 201, first.text
     data = first.json()
-    assert data["total"] == 22.0
+    assert data["total"] == 20.0
     assert data["items"][0]["menu_item_name"] == "Real price"
     dpe.charge.assert_not_called()
     replay = await client.post("/cart/checkout", json=body, headers=headers)
@@ -195,13 +195,13 @@ async def test_customer_checkin_to_pix_confirmation(
     )
     assert order.status_code == 201, order.text
     order_id = order.json()["order_id"]
-    dpe.charge.return_value = {**dpe.charge.return_value, "amount": 22.0}
+    dpe.charge.return_value = {**dpe.charge.return_value, "amount": 20.0}
     charge = await client.post(
         "/payments/v2/charge",
         json={
             "order_id": order_id,
             "bar_id": bar_id,
-            "amount": 22.0,
+            "amount": 20.0,
             "currency": "BRL",
             "payment_method": {"type": "pix"},
         },
@@ -220,7 +220,7 @@ async def test_customer_checkin_to_pix_confirmation(
         "payment_id": charge.json()["payment_id"],
         "order_id": str(order_id),
         "status": "succeeded",
-        "amount_cents": 2200,
+        "amount_cents": 2000,
         "currency": "BRL",
     }
     for _ in range(2):
