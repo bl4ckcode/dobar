@@ -50,6 +50,7 @@ Flutter → BE `POST /payments/v2/charge/{order_id}` ([order_payments.py](../../
 
 | DPE log / response | Meaning | Action |
 | --- | --- | --- |
+| `Payment failed (ValidationError)`, then 502 | The DPE could not build its response model (an SDK value such as `RFC3339DateTime` is not a native type) after Pagar.me accepted the charge | Run `scripts/pagarme_smoke.py`; convert the value at the gateway boundary |
 | `PagarMe charge failed (ValueError)`, then 502 | SDK serialization rejected a `None` field; no request was sent | Route the call through `_run_sync` and reproduce with the transport test |
 | `PagarMe charge failed (AuthValidationException)` | No auth header was built | Check the key is present and the client was built by `_get_pagarme_client` |
 | `PagarMe API error status=401` → `GATEWAY_UNAVAILABLE` | Wrong or revoked key | Compare the startup `key=` line with the dashboard key |
@@ -67,6 +68,8 @@ Log exception types and status codes only. SDK exception messages and provider b
 - Flow: Pagar.me → DPE webhook route (verify, re-fetch, normalize) → authenticated BE callback (`BARZ_BACKEND_URL`) → order/payment state transition → the existing BE push path ([push_notifications.py](../../../be/app/bars_and_restaurants/services/push_notifications.py), [push_worker.py](../../../be/app/push_worker.py)). Push follows the persisted state change; it never follows the raw webhook.
 
 ## Boundaries, checks, and evidence
+
+- **Debug without Flutter or a deploy:** from `dpe`, `PAGARME_USERNAME=sk_test_... PAGARME_PUBLIC_KEY=pk_test_... python scripts/pagarme_smoke.py` runs the real DPE app (route → gateway → SDK → Pagar.me test environment) for Pix, token card, and save + charge saved card, with full tracebacks. It refuses non-`sk_test_` keys. `--offline` uses canned responses (no key, no network) and is a quick check that the DPE can build its response; it is not evidence that Pagar.me accepts the payload.
 
 - From `dpe`: `pytest tests/gateways`, the full `pytest`, `ruff check`, and `mypy dobar_payment/` on changed modules. Deterministic tests use no network.
 - Sandbox homologation uses `sk_test_` keys only. Record the order/charge IDs (`or_...`, `ch_...`) as evidence, never keys or customer data. Without credentials the step is blocked, not passed.

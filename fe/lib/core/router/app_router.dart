@@ -405,6 +405,7 @@ final appRouter = GoRouter(
               ? args.initialBar
               : args as BarModel?,
           returnOnCheckin: args is CheckinArguments && args.returnOnCheckin,
+          initialNearby: args is CheckinArguments ? args.nearby : null,
         );
       },
     ),

@@ -130,6 +130,15 @@ def _pix_default_expires_in() -> int:
     return value if 60 <= value <= 86400 else PIX_DEFAULT_EXPIRES_IN
 
 
+def _sdk_datetime(value: Any) -> Any:
+    """Unwrap the SDK's RFC3339DateTime/CustomDate into a native datetime.
+
+    Pagar.me responses carry created_at/expires_at as wrapper objects, which
+    pydantic rejects ("Input should be a valid datetime").
+    """
+    return value.datetime if isinstance(value, APIHelper.CustomDate) else value
+
+
 def _sdk_omit_none(value: Any) -> Any:
     """Mark unset SDK model fields as omitted.
 
@@ -438,7 +447,7 @@ class StonePaymentGateway(PaymentGateway):
             "amount": getattr(response, "amount", None),
             "currency": "BRL",
             "payment_method": method,
-            "created_at": getattr(response, "created_at", None),
+            "created_at": _sdk_datetime(getattr(response, "created_at", None)),
         }
         charges = getattr(response, "charges", None)
         if charges and len(charges) > 0:
@@ -456,7 +465,7 @@ class StonePaymentGateway(PaymentGateway):
                     result["pix_qr_code"] = getattr(tx, "qr_code", None)
                     result["pix_qr_code_url"] = getattr(tx, "qr_code_url", None)
                     result["pix_copia_e_cola"] = getattr(tx, "qr_code", None)
-                    result["pix_expires_at"] = getattr(tx, "expires_at", None)
+                    result["pix_expires_at"] = _sdk_datetime(getattr(tx, "expires_at", None))
                 if method in ("credit_card", "debit_card"):
                     result["acquirer_message"] = getattr(tx, "acquirer_message", None)
                     result["acquirer_return_code"] = getattr(tx, "acquirer_return_code", None)
@@ -477,7 +486,7 @@ class StonePaymentGateway(PaymentGateway):
             "amount": getattr(response, "amount", None),
             "currency": "BRL",
             "payment_method": method,
-            "created_at": getattr(response, "created_at", None),
+            "created_at": _sdk_datetime(getattr(response, "created_at", None)),
         }
         tx = getattr(response, "last_transaction", None)
         if tx:
@@ -490,7 +499,7 @@ class StonePaymentGateway(PaymentGateway):
                 result["pix_qr_code"] = getattr(tx, "qr_code", None)
                 result["pix_qr_code_url"] = getattr(tx, "qr_code_url", None)
                 result["pix_copia_e_cola"] = getattr(tx, "qr_code", None)
-                result["pix_expires_at"] = getattr(tx, "expires_at", None)
+                result["pix_expires_at"] = _sdk_datetime(getattr(tx, "expires_at", None))
             if method in ("credit_card", "debit_card"):
                 result["acquirer_message"] = getattr(tx, "acquirer_message", None)
                 result["acquirer_return_code"] = getattr(tx, "acquirer_return_code", None)
@@ -565,6 +574,8 @@ class StonePaymentGateway(PaymentGateway):
                 description=kwargs.get("description", "Payment"),
                 quantity=1,
                 category=kwargs.get("category", "payment"),
+                # Card charges fail 412 "The item Code is required" without it.
+                code=order_code,
             )
             order_request = CreateOrderRequest(
                 items=[order_item],

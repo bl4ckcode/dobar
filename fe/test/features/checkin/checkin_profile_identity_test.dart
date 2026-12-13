@@ -1,5 +1,6 @@
 import 'package:barz/features/authentication/domain/usecases/login_usecase.dart';
 import 'package:barz/features/bars/domain/models/bar_model.dart';
+import 'package:barz/features/venues/data/venue_repository_impl.dart';
 import 'package:barz/features/bars/domain/repositories/abstract_bar_repository.dart';
 import 'package:barz/features/bars/domain/usecases/bar_usecase.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
@@ -100,6 +101,7 @@ void main() {
       );
       final checkin = CheckinBloc(
         barUsecase: BarUsecase(repository: bars),
+        venues: VenueRepositoryImpl(dio: dio),
         bars: bars,
         repository: CheckinNetworkRepository(dio),
         location: location,

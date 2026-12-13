@@ -105,6 +105,8 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         body = json.loads(call["data"])
         self.assertNotIn("address", body["customer"])
         self.assertEqual(body["payments"][0]["amount"], 1000)
+        # Pagar.me rejects card charges (412) when the order item has no code.
+        self.assertEqual(body["items"][0]["code"], "42")
 
     async def test_saved_card_charge_omits_inline_customer(self):
         transport = _Transport(
@@ -155,6 +157,15 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertIn("password_set=True", line)
         self.assertNotIn("supersecretvalue", line)
         self.assertNotIn("oops", line)
+
+    async def test_pix_response_dates_are_native_datetimes(self):
+        # The SDK returns RFC3339DateTime wrappers; the DPE response model needs datetimes.
+        from datetime import datetime
+
+        transport = _Transport(200, PIX_ORDER)
+        result = await self._charge(self._gateway("sk_test_abc"), transport, {"type": "pix"})
+        self.assertIsInstance(result["pix_expires_at"], datetime)
+        self.assertIsInstance(result["created_at"], datetime)
 
     async def test_pix_always_sends_an_expiry(self):
         # Pagar.me answers 422 on payments[0].pix.expires_at when none is sent.

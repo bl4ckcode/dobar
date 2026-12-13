@@ -32,10 +32,19 @@ class QrCodeScanned extends CheckinEvent {
 class FindNearbyBars extends CheckinEvent {
   final double latitude;
   final double longitude;
-  const FindNearbyBars({required this.latitude, required this.longitude});
+  final List<BarModel> firstPage;
+  const FindNearbyBars({
+    required this.latitude,
+    required this.longitude,
+    this.firstPage = const [],
+  });
 
   @override
-  List<Object?> get props => [latitude, longitude];
+  List<Object?> get props => [latitude, longitude, firstPage];
+}
+
+class LoadMoreNearbyBars extends CheckinEvent {
+  const LoadMoreNearbyBars();
 }
 
 /// Select a bar for check-in
@@ -45,6 +54,10 @@ class SelectBar extends CheckinEvent {
 
   @override
   List<Object?> get props => [bar];
+}
+
+class CancelCheckinSelection extends CheckinEvent {
+  const CancelCheckinSelection();
 }
 
 /// Set table number
@@ -73,7 +86,11 @@ class ClearCheckinError extends CheckinEvent {
 
 /// Reset to initial state
 class ResetCheckin extends CheckinEvent {
-  const ResetCheckin();
+  final bool keepActiveCheckin;
+  const ResetCheckin({this.keepActiveCheckin = false});
+
+  @override
+  List<Object?> get props => [keepActiveCheckin];
 }
 
 class RefreshCheckin extends CheckinEvent {

@@ -108,11 +108,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
   }
 
-  /// Debug builds only: any non-Pix, non-wallet selection (saved card or none)
-  /// pays with Pagar.me's approved test card so the happy path is reachable.
+  /// Use the sandbox test card only when explicitly requested without a saved card.
   bool get _debugTestCardActive =>
       kDebugMode &&
-      (_selectedCardId == null || !_selectedCardId!.startsWith('__'));
+      const bool.fromEnvironment('PAGARME_DEBUG_TEST_CARD') &&
+      const String.fromEnvironment(
+        'PAGARME_PUBLIC_KEY',
+      ).startsWith('pk_test_') &&
+      _selectedCardId == null;
 
   /// Pagar.me approved test card (docs: checkout order skill, "Dados de teste").
   /// Tokenized provider-side with the public key, like a real card.
@@ -676,21 +679,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
     if (paymentType == PaymentType.credit && _debugTestCardActive) {
       debugCardToken = _debugCardToken ??= await _debugTestCardToken();
       if (!mounted) return;
-      final hasSavedCard = int.tryParse(_selectedCardId ?? '') != null;
-      if (debugCardToken == null && !hasSavedCard) {
+      if (debugCardToken == null) {
         setState(() => _isProcessing = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Debug: test card unavailable. Run with '
-              '--dart-define=PAGARME_PUBLIC_KEY=pk_test_... or pick a saved card',
+              AppLocalizations.of(context)!.payment_card_token_failed,
             ),
           ),
         );
         return;
-      }
-      if (debugCardToken == null) {
-        debugPrint('[checkout] test card unavailable; using the saved card');
       }
     }
 
