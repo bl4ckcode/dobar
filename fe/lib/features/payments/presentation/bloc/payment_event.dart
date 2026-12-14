@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:barz/features/payments/domain/models/payment_method.dart';
 import 'package:barz/features/payments/domain/models/payment_model.dart';
@@ -51,6 +52,7 @@ sealed class PaymentEvent with _$PaymentEvent {
     required int expYear,
     @Default(false) bool isDefault,
     int? replacementCardId,
+    BillingAddress? billingAddress,
   }) = AddSavedCard;
   const factory PaymentEvent.deleteSavedCard(int cardId) = DeleteSavedCard;
 }

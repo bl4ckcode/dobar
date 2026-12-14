@@ -158,3 +158,44 @@ async def test_postgres_duplicate_preserves_previous_default(client, auth_header
     listed = (await client.get("/me/cards", headers=auth_headers)).json()
     assert len(listed) == 1
     assert listed[0]["is_default"] is True
+
+
+@pytest.mark.asyncio
+async def test_add_card_forwards_billing_address_in_provider_shape(client, auth_headers, card_provider):
+    calls = {}
+
+    async def capture(user_id, token, customer, key, billing_address=None):
+        calls["billing"] = billing_address
+        return {"card_id": token.replace("token_", "card_"), "customer_id": "cus_test", "brand": "Visa",
+                "last_four": "4242", "exp_month": 12, "exp_year": 2030}
+
+    card_provider.save_card.side_effect = capture
+    card_data = {
+        "card_token": "token_billing_1", "last_four": "4242", "brand": "Visa",
+        "exp_month": 12, "exp_year": 2029,
+        "billing_address": {
+            "zip_code": "30160-011", "street": "Rua da Bahia", "number": "100",
+            "complement": "Sala 2", "neighborhood": "Centro", "city": "Belo Horizonte", "state": "mg",
+        },
+    }
+    response = await client.post("/me/cards", json=card_data, headers=auth_headers)
+    assert response.status_code == 201, response.text
+    assert calls["billing"] == {
+        "line_1": "100, Rua da Bahia, Centro", "line_2": "Sala 2", "zip_code": "30160011",
+        "city": "Belo Horizonte", "state": "MG", "country": "BR",
+    }
+    assert "billing_address" not in response.json()
+
+
+@pytest.mark.asyncio
+async def test_add_card_rejects_invalid_billing_cep(client, auth_headers):
+    card_data = {
+        "card_token": "token_billing_2", "last_four": "4242", "brand": "Visa",
+        "exp_month": 12, "exp_year": 2029,
+        "billing_address": {
+            "zip_code": "123", "street": "Rua A", "number": "1",
+            "neighborhood": "Centro", "city": "Belo Horizonte", "state": "MG",
+        },
+    }
+    response = await client.post("/me/cards", json=card_data, headers=auth_headers)
+    assert response.status_code == 422

@@ -149,8 +149,49 @@ class PixGenerateResponse(BaseModel):
     status: str = "pending"
 
 
+class BillingAddress(BaseModel):
+    zip_code: str
+    street: str = Field(..., min_length=1, max_length=120)
+    number: str = Field(..., min_length=1, max_length=20)
+    complement: Optional[str] = Field(default=None, max_length=60)
+    neighborhood: str = Field(..., min_length=1, max_length=80)
+    city: str = Field(..., min_length=1, max_length=80)
+    state: str = Field(..., min_length=2, max_length=2)
+    country: Literal["BR"] = "BR"
+
+    @field_validator("zip_code")
+    @classmethod
+    def validate_zip(cls, value: str) -> str:
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if len(digits) != 8:
+            raise ValueError("CEP must have 8 digits")
+        return digits
+
+    @field_validator("state")
+    @classmethod
+    def validate_state(cls, value: str) -> str:
+        value = value.strip().upper()
+        if len(value) != 2 or not value.isalpha():
+            raise ValueError("State must be a 2-letter UF")
+        return value
+
+    def to_provider(self) -> dict:
+        """DPE shape: Pagar.me line_1 is 'number, street, neighborhood'."""
+        payload = {
+            "line_1": f"{self.number.strip()}, {self.street.strip()}, {self.neighborhood.strip()}",
+            "zip_code": self.zip_code,
+            "city": self.city.strip(),
+            "state": self.state,
+            "country": self.country,
+        }
+        if self.complement and self.complement.strip():
+            payload["line_2"] = self.complement.strip()
+        return payload
+
+
 class CardCreate(BaseModel):
     card_token: str
+    billing_address: Optional[BillingAddress] = None
     last_four: str = Field(..., min_length=4, max_length=4)
     brand: str
     exp_month: int = Field(..., ge=1, le=12)

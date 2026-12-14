@@ -93,6 +93,50 @@ async def test_saved_card_registers_real_reference_without_pan(gateway):
 
 
 @pytest.mark.asyncio
+async def test_saved_card_sends_billing_address_to_provider(gateway):
+    gateway._run_sync = AsyncMock(
+        side_effect=[
+            SimpleNamespace(data=[]),
+            SimpleNamespace(id="cus_1"),
+            SimpleNamespace(
+                id="card_1", brand="visa", last_four_digits="1234", exp_month=12, exp_year=2030
+            ),
+        ]
+    )
+    billing = {
+        "line_1": "100, Rua da Bahia, Centro",
+        "line_2": "Sala 2",
+        "zip_code": "30160011",
+        "city": "Belo Horizonte",
+        "state": "MG",
+        "country": "BR",
+    }
+    result = await gateway.save_card("7", "token_abc", customer(), "save-7", billing_address=billing)
+    card_model = gateway._run_sync.call_args_list[2].args[2]
+    assert card_model.token == "token_abc"
+    assert card_model.billing_address.line_1 == billing["line_1"]
+    assert card_model.billing_address.zip_code == "30160011"
+    assert card_model.billing_address.state == "MG"
+    assert result["card_id"] == "card_1"
+
+
+@pytest.mark.asyncio
+async def test_saved_card_without_billing_address_omits_it(gateway):
+    gateway._run_sync = AsyncMock(
+        side_effect=[
+            SimpleNamespace(data=[]),
+            SimpleNamespace(id="cus_1"),
+            SimpleNamespace(
+                id="card_1", brand="visa", last_four_digits="1234", exp_month=12, exp_year=2030
+            ),
+        ]
+    )
+    await gateway.save_card("7", "token_abc", customer(), "save-7")
+    card_model = gateway._run_sync.call_args_list[2].args[2]
+    assert not hasattr(card_model, "billing_address")
+
+
+@pytest.mark.asyncio
 async def test_saved_provider_customer_survives_email_change(gateway):
     gateway._run_sync = AsyncMock(side_effect=[
         SimpleNamespace(data=[SimpleNamespace(id="cus_original")]),

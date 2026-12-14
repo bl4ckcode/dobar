@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:barz/core/api/api_endpoints.dart';
 import 'package:barz/core/network/exceptions.dart';
 import 'package:barz/core/utils/idempotency.dart';
@@ -22,6 +23,7 @@ abstract class PaymentDatasource {
     required int expMonth,
     required int expYear,
     bool isDefault = false,
+    BillingAddress? billingAddress,
   });
   Future<bool> deleteSavedCard(int cardId);
   Future<Transaction> processPayment(
@@ -153,6 +155,7 @@ class PaymentNetworkDatasource implements PaymentDatasource {
     required int expMonth,
     required int expYear,
     bool isDefault = false,
+    BillingAddress? billingAddress,
   }) async {
     try {
       final response = await dio.post(
@@ -164,6 +167,8 @@ class PaymentNetworkDatasource implements PaymentDatasource {
           'exp_month': expMonth,
           'exp_year': expYear,
           'is_default': isDefault,
+          if (billingAddress != null)
+            'billing_address': billingAddress.toJson(),
         },
       );
       return PaymentMethod.fromJson(response.data);

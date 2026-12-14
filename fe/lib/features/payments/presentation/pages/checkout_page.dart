@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:barz/features/checkin/presentation/checkin_gate.dart';
 import 'package:barz/core/design/tokens/colors.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
@@ -223,6 +224,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
     final expYear = int.tryParse(expParts.length > 1 ? expParts[1] : '') ?? 0;
     final token = cardData['token'];
     if (token == null || !token.startsWith('token_')) return;
+    final billingAddress = BillingAddress.fromFlatMap(cardData);
+    if (billingAddress == null) return;
 
     context.read<PaymentBloc>().add(
       AddSavedCard(
@@ -232,6 +235,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         expMonth: expMonth,
         expYear: expYear.toString().length == 2 ? 2000 + expYear : expYear,
         isDefault: false,
+        billingAddress: billingAddress,
       ),
     );
   }

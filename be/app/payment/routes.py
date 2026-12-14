@@ -783,7 +783,10 @@ async def add_card(
     customer = await customer_for_payment(database, current_user.id)
     key = hashlib.sha256(f"card:{current_user.id}:{card_in.card_token}".encode()).hexdigest()
     try:
-        result = await get_dpe_client().save_card(current_user.id, card_in.card_token, customer, key)
+        extra = {"billing_address": card_in.billing_address.to_provider()} if card_in.billing_address else {}
+        result = await get_dpe_client().save_card(
+            current_user.id, card_in.card_token, customer, key, **extra
+        )
     except httpx.HTTPError:
         raise_payment_error({"status": "error", "http_status": 503, "message": "Payment service unavailable"})
     raise_payment_error(result)

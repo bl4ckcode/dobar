@@ -32,12 +32,16 @@ class DPEClient:
             )
         return self._client
 
-    async def save_card(self, user_id: int, token: str, customer_info: dict, idempotency_key: str) -> dict:
+    async def save_card(self, user_id: int, token: str, customer_info: dict, idempotency_key: str,
+                        billing_address: dict | None = None) -> dict:
         client = await self._get_client()
+        body = {"user_id": str(user_id), "token": token, "customer_info": customer_info,
+                "idempotency_key": idempotency_key}
+        if billing_address:
+            body["billing_address"] = billing_address
         response = await client.post(
             "/cards",
-            json={"user_id": str(user_id), "token": token, "customer_info": customer_info,
-                  "idempotency_key": idempotency_key},
+            json=body,
             headers=self._headers(idempotency_key),
         )
         try:
