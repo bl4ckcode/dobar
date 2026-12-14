@@ -32,6 +32,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
   String _cvv = "";
   String _name = "";
   BillingAddress? _billing;
+  final BillingAddressDraft _billingDraft = BillingAddressDraft();
   bool _tokenizing = false;
   String? _tokenError;
 
@@ -63,6 +64,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
     _focusNodeExpiry.dispose();
     _focusNodeCvv.dispose();
     _focusNodeName.dispose();
+    _billingDraft.dispose();
     super.dispose();
   }
 
@@ -143,6 +145,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
   }
 
   void _handleBack() {
+    if (_tokenizing) return;
     int prevIndex = AddCardStep.values.indexOf(_currentStep) - 1;
     if (prevIndex >= 0) {
       setState(() {
@@ -165,6 +168,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
       _tokenizing = true;
       _tokenError = null;
     });
+    final billing = _billing;
     final clean = _cardNumber.replaceAll(RegExp(r'\D'), '');
     final expiry = _expiry.split('/');
     final year = int.tryParse(expiry.last) ?? 0;
@@ -182,7 +186,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
         'brand': _detectBrand(clean),
         'last4': clean.substring(clean.length - 4),
         'expiry': _expiry,
-        ...?_billing?.toFlatMap(),
+        ...?billing?.toFlatMap(),
       });
       _cardNumber = '';
       _cvv = '';
@@ -678,8 +682,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
           ),
           const SizedBox(height: 12),
           BillingAddressFields(
-            isDark: widget.isDark,
-            initial: _billing,
+            draft: _billingDraft,
             onChanged: (value) => setState(() => _billing = value),
           ),
         ],

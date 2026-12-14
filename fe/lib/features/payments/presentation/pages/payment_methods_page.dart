@@ -184,6 +184,7 @@ class _AddCardSheetState extends State<_AddCardSheet> {
   final _cvvController = TextEditingController();
   bool _isDefault = false;
   BillingAddress? _billing;
+  final BillingAddressDraft _billingDraft = BillingAddressDraft();
 
   @override
   void initState() {
@@ -279,6 +280,7 @@ class _AddCardSheetState extends State<_AddCardSheet> {
     _holderController.dispose();
     _expiryController.dispose();
     _cvvController.dispose();
+    _billingDraft.dispose();
     super.dispose();
   }
 
@@ -413,7 +415,7 @@ class _AddCardSheetState extends State<_AddCardSheet> {
               ),
               const SizedBox(height: 12),
               BillingAddressFields(
-                isDark: Theme.of(context).brightness == Brightness.dark,
+                draft: _billingDraft,
                 onChanged: (value) => _billing = value,
               ),
               const SizedBox(height: 4),

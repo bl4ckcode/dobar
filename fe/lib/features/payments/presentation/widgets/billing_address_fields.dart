@@ -1,90 +1,68 @@
+import 'package:barz/core/design/design_system.dart';
 import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Billing address inputs. Reports a validated [BillingAddress] (or null while
-/// incomplete) on every change. Entry is manual; no lookup is required.
-class BillingAddressFields extends StatefulWidget {
-  final bool isDark;
-  final ValueChanged<BillingAddress?> onChanged;
-  final BillingAddress? initial;
+/// Raw billing inputs, owned by the host so an incomplete draft survives
+/// navigating away from and back to the billing fields.
+class BillingAddressDraft {
+  final zip = TextEditingController();
+  final street = TextEditingController();
+  final number = TextEditingController();
+  final complement = TextEditingController();
+  final neighborhood = TextEditingController();
+  final city = TextEditingController();
+  final state = TextEditingController();
 
-  const BillingAddressFields({
-    super.key,
-    required this.isDark,
-    required this.onChanged,
-    this.initial,
-  });
+  /// The validated address, or null while any required field is missing/invalid.
+  BillingAddress? build() => BillingAddress.tryCreate(
+    zipCode: zip.text,
+    street: street.text,
+    number: number.text,
+    complement: complement.text,
+    neighborhood: neighborhood.text,
+    city: city.text,
+    state: state.text,
+  );
 
-  @override
-  State<BillingAddressFields> createState() => _BillingAddressFieldsState();
-}
-
-class _BillingAddressFieldsState extends State<BillingAddressFields> {
-  final _zip = TextEditingController();
-  final _street = TextEditingController();
-  final _number = TextEditingController();
-  final _complement = TextEditingController();
-  final _neighborhood = TextEditingController();
-  final _city = TextEditingController();
-  final _state = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    final a = widget.initial;
-    if (a != null) {
-      _zip.text = a.zipCode;
-      _street.text = a.street;
-      _number.text = a.number;
-      _complement.text = a.complement ?? '';
-      _neighborhood.text = a.neighborhood;
-      _city.text = a.city;
-      _state.text = a.state;
-    }
-  }
-
-  @override
   void dispose() {
     for (final c in [
-      _zip,
-      _street,
-      _number,
-      _complement,
-      _neighborhood,
-      _city,
-      _state,
+      zip,
+      street,
+      number,
+      complement,
+      neighborhood,
+      city,
+      state,
     ]) {
       c.dispose();
     }
-    super.dispose();
   }
+}
 
-  void _notify() {
-    widget.onChanged(
-      BillingAddress.tryCreate(
-        zipCode: _zip.text,
-        street: _street.text,
-        number: _number.text,
-        complement: _complement.text,
-        neighborhood: _neighborhood.text,
-        city: _city.text,
-        state: _state.text,
-      ),
-    );
-  }
+/// Billing address inputs. Reports a validated [BillingAddress] (or null while
+/// incomplete) on every change. Entry is manual; no lookup is required.
+class BillingAddressFields extends StatelessWidget {
+  final BillingAddressDraft draft;
+  final ValueChanged<BillingAddress?> onChanged;
+
+  const BillingAddressFields({
+    super.key,
+    required this.draft,
+    required this.onChanged,
+  });
 
   Widget _field(
+    BuildContext context,
     String key,
     TextEditingController controller,
     String label, {
     TextInputType? keyboardType,
     List<TextInputFormatter>? formatters,
     TextCapitalization capitalization = TextCapitalization.words,
-    int? maxLength,
+    required int maxLength,
   }) {
-    final textColor = widget.isDark ? Colors.white : Colors.black87;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
@@ -94,8 +72,9 @@ class _BillingAddressFieldsState extends State<BillingAddressFields> {
         inputFormatters: formatters,
         textCapitalization: capitalization,
         maxLength: maxLength,
-        onChanged: (_) => _notify(),
-        style: TextStyle(color: textColor),
+        maxLengthEnforcement: MaxLengthEnforcement.enforced,
+        onChanged: (_) => onChanged(draft.build()),
+        style: TextStyle(color: context.dobarColors.labelPrimary),
         decoration: InputDecoration(
           labelText: label,
           counterText: '',
@@ -112,55 +91,73 @@ class _BillingAddressFieldsState extends State<BillingAddressFields> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _field(
+          context,
           'billing_zip',
-          _zip,
+          draft.zip,
           l10n.payment_billing_zip,
           keyboardType: TextInputType.number,
           formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9-]'))],
           maxLength: 9,
         ),
-        _field('billing_street', _street, l10n.payment_billing_street),
+        _field(
+          context,
+          'billing_street',
+          draft.street,
+          l10n.payment_billing_street,
+          maxLength: BillingAddress.maxStreet,
+        ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: _field(
+                context,
                 'billing_number',
-                _number,
+                draft.number,
                 l10n.payment_billing_number,
                 capitalization: TextCapitalization.none,
-                maxLength: 20,
+                maxLength: BillingAddress.maxNumber,
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               flex: 2,
               child: _field(
+                context,
                 'billing_complement',
-                _complement,
+                draft.complement,
                 l10n.payment_billing_complement,
-                maxLength: 60,
+                maxLength: BillingAddress.maxComplement,
               ),
             ),
           ],
         ),
         _field(
+          context,
           'billing_neighborhood',
-          _neighborhood,
+          draft.neighborhood,
           l10n.payment_billing_neighborhood,
+          maxLength: BillingAddress.maxNeighborhood,
         ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               flex: 3,
-              child: _field('billing_city', _city, l10n.payment_billing_city),
+              child: _field(
+                context,
+                'billing_city',
+                draft.city,
+                l10n.payment_billing_city,
+                maxLength: BillingAddress.maxCity,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: _field(
+                context,
                 'billing_state',
-                _state,
+                draft.state,
                 l10n.payment_billing_state,
                 capitalization: TextCapitalization.characters,
                 formatters: [

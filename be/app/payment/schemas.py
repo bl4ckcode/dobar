@@ -1,5 +1,5 @@
 from typing import Optional, Dict, Any, Literal
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from datetime import datetime
 from enum import Enum
 
@@ -150,6 +150,8 @@ class PixGenerateResponse(BaseModel):
 
 
 class BillingAddress(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     zip_code: str
     street: str = Field(..., min_length=1, max_length=120)
     number: str = Field(..., min_length=1, max_length=20)

@@ -1,5 +1,11 @@
 /// Brazilian billing address attached to a saved card (C08-AC06).
 class BillingAddress {
+  static const maxStreet = 120;
+  static const maxNumber = 20;
+  static const maxComplement = 60;
+  static const maxNeighborhood = 80;
+  static const maxCity = 80;
+
   final String zipCode;
   final String street;
   final String number;
@@ -35,15 +41,20 @@ class BillingAddress {
     required String city,
     required String state,
   }) {
+    final extra = complement?.trim();
     if (!isValidZip(zipCode) ||
         street.trim().isEmpty ||
+        street.trim().length > maxStreet ||
         number.trim().isEmpty ||
+        number.trim().length > maxNumber ||
         neighborhood.trim().isEmpty ||
+        neighborhood.trim().length > maxNeighborhood ||
         city.trim().isEmpty ||
+        city.trim().length > maxCity ||
+        (extra != null && extra.length > maxComplement) ||
         !isValidState(state)) {
       return null;
     }
-    final extra = complement?.trim();
     return BillingAddress(
       zipCode: digitsOnly(zipCode),
       street: street.trim(),

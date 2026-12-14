@@ -188,6 +188,22 @@ async def test_add_card_forwards_billing_address_in_provider_shape(client, auth_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["street", "number", "neighborhood", "city"])
+async def test_add_card_rejects_blank_billing_fields(client, auth_headers, field):
+    billing = {
+        "zip_code": "30160011", "street": "Rua A", "number": "1",
+        "neighborhood": "Centro", "city": "Belo Horizonte", "state": "MG",
+    }
+    billing[field] = "   "
+    card_data = {
+        "card_token": "token_billing_blank", "last_four": "4242", "brand": "Visa",
+        "exp_month": 12, "exp_year": 2029, "billing_address": billing,
+    }
+    response = await client.post("/me/cards", json=card_data, headers=auth_headers)
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_add_card_rejects_invalid_billing_cep(client, auth_headers):
     card_data = {
         "card_token": "token_billing_2", "last_four": "4242", "brand": "Visa",

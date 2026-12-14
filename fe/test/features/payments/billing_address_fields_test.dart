@@ -1,3 +1,4 @@
+import 'package:barz/core/design/tokens/colors.dart';
 import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:barz/features/payments/presentation/widgets/billing_address_fields.dart';
 import 'package:barz/l10n/app_localizations.dart';
@@ -9,14 +10,17 @@ void main() {
     'C08-AC06: reports an address only when required fields are valid',
     (tester) async {
       BillingAddress? latest;
+      final draft = BillingAddressDraft();
+      addTearDown(draft.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          theme: ThemeData(extensions: const [dobarLightColors]),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SingleChildScrollView(
               child: BillingAddressFields(
-                isDark: false,
+                draft: draft,
                 onChanged: (v) => latest = v,
               ),
             ),
@@ -45,4 +49,62 @@ void main() {
       expect(latest, isNull, reason: 'invalid CEP clears the address');
     },
   );
+
+  testWidgets('C08-AC06: an incomplete draft survives leaving and returning', (
+    tester,
+  ) async {
+    final draft = BillingAddressDraft();
+    addTearDown(draft.dispose);
+    Widget host({required bool show}) => MaterialApp(
+      theme: ThemeData(extensions: const [dobarLightColors]),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: show
+              ? BillingAddressFields(draft: draft, onChanged: (_) {})
+              : const SizedBox(),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(host(show: true));
+    await tester.enterText(
+      find.byKey(const ValueKey('billing_zip')),
+      '30160011',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('billing_street')),
+      'Rua da Bahia',
+    );
+    await tester.pumpWidget(host(show: false));
+    await tester.pumpWidget(host(show: true));
+
+    expect(find.text('30160011'), findsOneWidget);
+    expect(find.text('Rua da Bahia'), findsOneWidget);
+  });
+
+  testWidgets('C08-AC06: inputs enforce the backend length limits', (
+    tester,
+  ) async {
+    final draft = BillingAddressDraft();
+    addTearDown(draft.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [dobarLightColors]),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: BillingAddressFields(draft: draft, onChanged: (_) {}),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('billing_street')),
+      'a' * 200,
+    );
+    expect(draft.street.text.length, BillingAddress.maxStreet);
+  });
 }

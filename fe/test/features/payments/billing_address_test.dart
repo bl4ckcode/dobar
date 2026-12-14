@@ -37,6 +37,15 @@ void main() {
     expect(_make(state: 'M1'), isNull);
   });
 
+  test('rejects values over the backend length limits', () {
+    expect(_make(street: 'a' * 121), isNull);
+    expect(_make(number: '1' * 21), isNull);
+    expect(_make(complement: 'a' * 61), isNull);
+    expect(_make(neighborhood: 'a' * 81), isNull);
+    expect(_make(city: 'a' * 81), isNull);
+    expect(_make(street: 'a' * 120), isNotNull);
+  });
+
   test('complement is optional and omitted from json when blank', () {
     expect(
       _make(complement: '  ')!.toJson().containsKey('complement'),
