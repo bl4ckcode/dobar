@@ -1,3 +1,5 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
+import 'package:barz/features/payments/presentation/widgets/billing_address_fields.dart';
 import 'package:barz/features/payments/domain/services/card_tokenizer.dart';
 import 'package:barz/features/user/domain/usecases/user_usecase.dart';
 import 'package:barz/features/user/domain/models/user_document.dart';
@@ -181,6 +183,8 @@ class _AddCardSheetState extends State<_AddCardSheet> {
   final _expiryController = TextEditingController();
   final _cvvController = TextEditingController();
   bool _isDefault = false;
+  BillingAddress? _billing;
+  final BillingAddressDraft _billingDraft = BillingAddressDraft();
 
   @override
   void initState() {
@@ -217,6 +221,11 @@ class _AddCardSheetState extends State<_AddCardSheet> {
   Future<void> _submit() async {
     if (_tokenizing || !_formKey.currentState!.validate()) return;
     final l10n = AppLocalizations.of(context)!;
+    final billing = _billing;
+    if (billing == null) {
+      setState(() => _tokenError = l10n.payment_billing_required);
+      return;
+    }
     final expParts = _expiryController.text.split('/');
     final expMonth = int.tryParse(expParts.first.trim()) ?? 0;
     final enteredYear = int.tryParse(expParts.last.trim()) ?? 0;
@@ -246,6 +255,7 @@ class _AddCardSheetState extends State<_AddCardSheet> {
           expYear: expYear,
           isDefault: _isDefault,
           replacementCardId: widget.replacement?.id,
+          billingAddress: billing,
         ),
       );
       _numberController.clear();
@@ -270,6 +280,7 @@ class _AddCardSheetState extends State<_AddCardSheet> {
     _holderController.dispose();
     _expiryController.dispose();
     _cvvController.dispose();
+    _billingDraft.dispose();
     super.dispose();
   }
 
@@ -396,6 +407,18 @@ class _AddCardSheetState extends State<_AddCardSheet> {
                 ],
               ),
               const SizedBox(height: 16),
+              Text(
+                l10n.payment_billing_title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(color: dobar.labelPrimary),
+              ),
+              const SizedBox(height: 12),
+              BillingAddressFields(
+                draft: _billingDraft,
+                onChanged: (value) => _billing = value,
+              ),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Switch(

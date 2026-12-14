@@ -1,10 +1,12 @@
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:barz/core/utils/injections.dart';
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:barz/features/payments/domain/services/card_tokenizer.dart';
+import 'package:barz/features/payments/presentation/widgets/billing_address_fields.dart';
 import 'package:flutter/material.dart';
 import 'package:barz/core/design/tokens/colors.dart';
 
-enum AddCardStep { number, expiry, name, confirm }
+enum AddCardStep { number, expiry, name, billing, confirm }
 
 class AddNewCardWorkflow extends StatefulWidget {
   final bool isDark;
@@ -29,6 +31,8 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
   String _expiry = "";
   String _cvv = "";
   String _name = "";
+  BillingAddress? _billing;
+  final BillingAddressDraft _billingDraft = BillingAddressDraft();
   bool _tokenizing = false;
   String? _tokenError;
 
@@ -60,6 +64,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
     _focusNodeExpiry.dispose();
     _focusNodeCvv.dispose();
     _focusNodeName.dispose();
+    _billingDraft.dispose();
     super.dispose();
   }
 
@@ -115,6 +120,8 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
         return _expiry.length >= 4 && _cvv.length >= 3;
       case AddCardStep.name:
         return _name.trim().length >= 3;
+      case AddCardStep.billing:
+        return _billing != null;
       case AddCardStep.confirm:
         return true;
     }
@@ -138,6 +145,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
   }
 
   void _handleBack() {
+    if (_tokenizing) return;
     int prevIndex = AddCardStep.values.indexOf(_currentStep) - 1;
     if (prevIndex >= 0) {
       setState(() {
@@ -160,6 +168,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
       _tokenizing = true;
       _tokenError = null;
     });
+    final billing = _billing;
     final clean = _cardNumber.replaceAll(RegExp(r'\D'), '');
     final expiry = _expiry.split('/');
     final year = int.tryParse(expiry.last) ?? 0;
@@ -177,6 +186,7 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
         'brand': _detectBrand(clean),
         'last4': clean.substring(clean.length - 4),
         'expiry': _expiry,
+        ...?billing?.toFlatMap(),
       });
       _cardNumber = '';
       _cvv = '';
@@ -654,6 +664,26 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
                 selection: TextSelection.collapsed(offset: _name.length),
               ),
             ),
+          ),
+        ],
+      );
+    } else if (_currentStep == AddCardStep.billing) {
+      return Column(
+        key: const ValueKey('billing'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.payment_billing_title,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: textColor,
+            ),
+          ),
+          const SizedBox(height: 12),
+          BillingAddressFields(
+            draft: _billingDraft,
+            onChanged: (value) => setState(() => _billing = value),
           ),
         ],
       );

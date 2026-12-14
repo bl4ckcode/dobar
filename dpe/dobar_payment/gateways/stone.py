@@ -349,6 +349,21 @@ class StonePaymentGateway(PaymentGateway):
             ),
         )
 
+    @staticmethod
+    def _billing_kwargs(billing: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Billing address for a saved card; omitted entirely when not supplied."""
+        if not billing or not billing.get("line_1") or not billing.get("zip_code"):
+            return {}
+        fields = {
+            "line_1": billing["line_1"],
+            "line_2": billing.get("line_2"),
+            "zip_code": billing["zip_code"],
+            "city": billing.get("city"),
+            "state": billing.get("state"),
+            "country": billing.get("country", "BR"),
+        }
+        return {"billing_address": CreateAddressRequest(**{k: v for k, v in fields.items() if v})}
+
     def _build_card(self, card: Dict[str, Any]) -> CreateCardRequest:
         return CreateCardRequest(
             number=card.get("number"), holder_name=card.get("holder_name"),
@@ -618,7 +633,8 @@ class StonePaymentGateway(PaymentGateway):
             return self._error("PagarMe request failed", error_code="GATEWAY_ERROR")
 
     async def save_card(
-        self, user_id: str, token: str, customer: Dict[str, Any], idempotency_key: str
+        self, user_id: str, token: str, customer: Dict[str, Any], idempotency_key: str,
+        billing_address: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not self._configured or not self._client:
             return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
@@ -630,7 +646,7 @@ class StonePaymentGateway(PaymentGateway):
             card = await self._run_sync(
                 self._client.customers.create_card,
                 provider_customer.id,
-                CreateCardRequest(token=token),
+                CreateCardRequest(token=token, **self._billing_kwargs(billing_address)),
                 idempotency_key=idempotency_key,
             )
             return {

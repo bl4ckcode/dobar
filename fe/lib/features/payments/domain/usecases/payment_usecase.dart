@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:dartz/dartz.dart';
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/payments/domain/models/payment_method.dart';
@@ -100,6 +101,7 @@ class PaymentUsecase {
     required int expMonth,
     required int expYear,
     bool isDefault = false,
+    BillingAddress? billingAddress,
   }) {
     return _repository.addSavedCard(
       cardToken: cardToken,
@@ -108,6 +110,7 @@ class PaymentUsecase {
       expMonth: expMonth,
       expYear: expYear,
       isDefault: isDefault,
+      billingAddress: billingAddress,
     );
   }
 

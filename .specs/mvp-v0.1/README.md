@@ -21,7 +21,7 @@ The [manifest](manifest.json) is the machine entry point. [requirements.json](re
 | [C05](C05-check-in.md) | Location and table check-in | fe, be | P0 | C01, C03 | MVP-C05-01, MVP-C05-02, MVP-C05-03, MVP-C05-04 → C05-AC01…AC04 |
 | [C06](C06-live-menu.md) | Live venue menu | fe, be | P0 | C02 | MVP-C06-01, MVP-C06-02, MVP-C06-03, MVP-C06-04, MVP-C06-05, MVP-C06-06 → C06-AC01…AC04 |
 | [C07](C07-cart-revalidation.md) | Cart, promotions and checkout revalidation | fe, be | P0 | C05, C06 | MVP-C07-01, MVP-C07-02, MVP-C07-03 → C07-AC01…AC04 |
-| [C08](C08-card-checkout.md) | Brazilian card checkout | fe, be, dpe | P0 | C07 | MVP-C08-01, LAUNCH-C08-01, MVP-PRINCIPLE-01, MVP-PRINCIPLE-03 → C08-AC01…AC05 |
+| [C08](C08-card-checkout.md) | Brazilian card checkout | fe, be, dpe | P0 | C07 | MVP-C08-01, LAUNCH-C08-01, MVP-PRINCIPLE-01, MVP-PRINCIPLE-03 → C08-AC01…AC09 |
 | [C09](C09-pix-checkout.md) | Brazilian Pix checkout | fe, be, dpe | P0 | C07 | MVP-C09-01, LAUNCH-C09-01, MVP-PRINCIPLE-05 → C09-AC01…AC05 |
 | [C10](C10-native-wallets.md) | Apple Pay and Google Pay | fe, be, dpe | P1 | C08 | MVP-C10-01, LAUNCH-C10-01 → C10-AC01…AC04 |
 | [C11](C11-order-tracking.md) | Customer order tracking | fe, be | P0 | C07 | MVP-C11-01, MVP-C11-02, LAUNCH-C11-01 → C11-AC01…AC04 |

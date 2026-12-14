@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:dartz/dartz.dart';
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/payments/domain/models/payment_method.dart';
@@ -20,6 +21,7 @@ abstract class PaymentRepository {
     required int expMonth,
     required int expYear,
     bool isDefault = false,
+    BillingAddress? billingAddress,
   });
   Future<Either<Failure, bool>> deleteSavedCard(int cardId);
   Future<Either<Failure, Transaction>> processPayment(PaymentRequest request);

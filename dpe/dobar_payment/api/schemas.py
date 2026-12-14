@@ -49,6 +49,7 @@ class SaveCardRequestAPI(BaseModel):
     user_id: str = Field(..., min_length=1)
     token: str = Field(..., pattern=r"^token_[A-Za-z0-9]+$")
     customer_info: CustomerInfoAPI
+    billing_address: Optional[CustomerAddressAPI] = None
     idempotency_key: str = Field(..., min_length=1)
 
 

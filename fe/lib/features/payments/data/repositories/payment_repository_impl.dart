@@ -1,3 +1,4 @@
+import 'package:barz/features/payments/domain/models/billing_address.dart';
 import 'package:dartz/dartz.dart';
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/core/network/exceptions.dart';
@@ -75,6 +76,7 @@ class PaymentRepositoryImpl implements PaymentRepository {
     required int expMonth,
     required int expYear,
     bool isDefault = false,
+    BillingAddress? billingAddress,
   }) async {
     try {
       final result = await _datasource.addSavedCard(
@@ -84,6 +86,7 @@ class PaymentRepositoryImpl implements PaymentRepository {
         expMonth: expMonth,
         expYear: expYear,
         isDefault: isDefault,
+        billingAddress: billingAddress,
       );
       return Right(result);
     } on ServerException catch (e) {

@@ -75,6 +75,11 @@ class PaymentRoutes:
             token=request.token,
             customer=request.customer_info.model_dump(exclude_none=True),
             idempotency_key=request.idempotency_key,
+            **(
+                {"billing_address": request.billing_address.model_dump(exclude_none=True)}
+                if request.billing_address
+                else {}
+            ),
         )
         if result.get("status") == "error":
             code = result.get("error_code", "GATEWAY_ERROR")

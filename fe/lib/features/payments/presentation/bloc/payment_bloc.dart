@@ -296,6 +296,7 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
       expMonth: event.expMonth,
       expYear: event.expYear,
       isDefault: event.isDefault,
+      billingAddress: event.billingAddress,
     );
     await result.fold(
       (failure) async {
