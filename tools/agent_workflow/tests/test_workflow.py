@@ -37,6 +37,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report["status"], "passed")
         self.assertEqual(report["product_verification"], "unverified")
 
+    def test_only_registered_archify_skills_use_upstream_metadata_and_discovery(self):
+        names = ("archify", "archify-pr")
+        for name in names:
+            write_document(
+                self.root / ".agents/skills" / name / "SKILL.md",
+                dict(name=name, description="Diagram", metadata={"author": "tt-a1i"}),
+                "Create a diagram.",
+            )
+        lock = self.root / "skills-lock.json"
+        entries = {name: {"sourceUrl": "https://archify.si"} for name in names}
+        atomic_json(lock, {"skills": entries})
+        self.repo = Repository(self.root)
+        self.assertEqual(self.codes(), set())
+
+        entries["archify"]["sourceUrl"] = "https://example.org"
+        del entries["archify-pr"]
+        atomic_json(lock, {"skills": entries})
+        findings = Repository(self.root).validate()["findings"]
+        for name in names:
+            path = f".agents/skills/{name}/SKILL.md"
+            self.assertCountEqual(
+                [f["code"] for f in findings if f["path"] == path],
+                ["skill-metadata", "skill-discovery", "skill-discovery"],
+            )
+
+    def test_inline_code_examples_do_not_hide_real_links(self):
+        path = self.repo.skills["dobar-spec"][0]
+        path.write_text(
+            path.read_text()
+            + "\n`Created [Example](/abs/path/example.html).` "
+            + "``[Example](...)`` [`real`](missing.md)\n"
+        )
+        findings = self.repo.validate()["findings"]
+        self.assertEqual([f["message"] for f in findings], ["missing.md"])
+
     def platform_repo(self):
         directory = self.root / ".specs/platform"
         meta = dict(self.repo.spec("B08").meta)

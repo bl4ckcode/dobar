@@ -69,6 +69,8 @@ Revise an existing journey spec for refinements, missed requirements and bugs in
 
 Skills are canonical under `.agents/skills`; Claude and Cline use relative links under their project skill directories. Gemini supports `.agents/skills` directly. `CLAUDE.md` and `GEMINI.md` point to the same root/area instructions. Client discovery conventions are documented by [Gemini](https://geminicli.com/docs/cli/skills/), [Claude](https://code.claude.com/docs/en/skills), and [Cline](https://docs.cline.bot/customization/skills); actual loading depends on the installed client and workspace trust.
 
+Dobar-maintained skills require `metadata.owner` and both discovery links. For the project’s Codex installation, the validator accepts upstream `metadata.author` and skips the two discovery links for `archify` and `archify-pr` when [skills-lock.json](../skills-lock.json) records `https://archify.si` as their source URL. Name, description and Markdown link checks still apply.
+
 ## Linear preview and synchronization
 
 Every issue needs its actual area labels: `barz-fe`, `barz-be`, `payments`, or `platform`; cross-area work can have several. Preserve useful existing labels such as `dobar-dpe`, `security`, `infra` and `ui`. Use `Bug` for defects/hotfixes, `Improvement` for minor adjustments, and `Feature` for new capability. New bugs/hotfixes/minor adjustments without an explicit cycle go to the team's current cycle. Preserve existing cycles and leave major features/epics for deliberate scheduling. If there is no current cycle, report that fact and leave it unset; never invent or select a past/future sprint.
