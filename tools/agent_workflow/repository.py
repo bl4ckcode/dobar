@@ -11,6 +11,12 @@ from urllib.parse import unquote, urlsplit
 import yaml
 
 
+EXTERNAL_SKILL_SOURCES = {
+    "archify": "https://archify.si",
+    "archify-pr": "https://archify.si",
+}
+
+
 class WorkflowError(Exception):
     pass
 
@@ -372,17 +378,31 @@ class Repository:
         }
         for name in sorted(required_skills - self.skills.keys()):
             fail("missing-skill", self.root / ".agents/skills", name)
+        lock = self.root / "skills-lock.json"
+        data = read_json(lock) if lock.is_file() else {}
+        locked = data.get("skills", {}) if isinstance(data, dict) else None
+        if not isinstance(locked, dict):
+            raise WorkflowError("skills-lock.json must contain a skills mapping")
         for identifier, (path, meta, _) in self.skills.items():
+            entry = locked.get(identifier)
+            external = (
+                identifier in EXTERNAL_SKILL_SOURCES
+                and isinstance(entry, dict)
+                and entry.get("sourceUrl") == EXTERNAL_SKILL_SOURCES[identifier]
+            )
+            attribution = "author" if external else "owner"
             if (
                 identifier != path.parent.name
                 or not meta.get("description")
-                or not meta.get("metadata", {}).get("owner")
+                or not meta.get("metadata", {}).get(attribution)
             ):
                 fail(
                     "skill-metadata",
                     path,
-                    "Skill needs matching name, description, and metadata.owner",
+                    f"Skill needs matching name, description, and metadata.{attribution}",
                 )
+            if external:
+                continue
             for adapter in (".claude/skills", ".cline/skills"):
                 link = self.root / adapter / identifier
                 if not link.is_symlink() or link.resolve() != path.parent.resolve():
@@ -557,6 +577,8 @@ class Repository:
 
     def validate_links(self, path, fail):
         body = re.sub(r"```.*?```", "", path.read_text(), flags=re.S)
+        # Keep a placeholder so a code-formatted link label still matches.
+        body = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "code", body)
         for target in re.findall(r"(?<!!)\[[^\]]+\]\(([^)]+)\)", body):
             target = target.split(' "', 1)[0].strip("<>")
             parsed = urlsplit(target)
