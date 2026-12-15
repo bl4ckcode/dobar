@@ -55,13 +55,15 @@ class TestOrderRetrieval:
 
 @pytest.mark.asyncio
 class TestOrderTimeline:
-    async def test_get_order_timeline(self, auth_client, test_order_in_db):
+    async def test_get_order_timeline(self, auth_client, test_order_in_db, test_bar_in_db):
         client, headers, user = auth_client
         response = await client.get(f"/orders/{test_order_in_db['id']}/timeline", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == test_order_in_db["id"]
         assert "status_history" in data
+        # The customer tracking page shows the venue name.
+        assert data["bar_name"] == test_bar_in_db["name"]
 
 
 @pytest.mark.asyncio

@@ -1,51 +1,73 @@
 import 'package:barz/core/design/tokens/colors.dart';
-import 'package:barz/core/design/tokens/dobar_colors.dart';
 import 'package:barz/core/services/websocket/order_tracking_service.dart';
+import 'package:barz/features/orders/presentation/widgets/tracking_surfaces.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
 class StageStep {
   final OrderStatus status;
-  final String label;
-  final String sub;
   final IconData icon;
+  final String Function(AppLocalizations l10n) label;
+  final String Function(AppLocalizations l10n) sub;
 
   const StageStep({
     required this.status,
+    required this.icon,
     required this.label,
     required this.sub,
-    required this.icon,
   });
 }
 
-const List<StageStep> _stages = [
+final List<StageStep> _stages = [
   StageStep(
     status: OrderStatus.confirmed,
-    label: 'Ordered',
-    sub: 'Confirmed',
     icon: LucideIcons.clipboard_check,
+    label: (l10n) => l10n.order_stage_ordered,
+    sub: (l10n) => l10n.order_stage_ordered_sub,
   ),
   StageStep(
     status: OrderStatus.preparing,
-    label: 'Preparing',
-    sub: 'Crafting your drinks',
     icon: LucideIcons.glass_water,
+    label: (l10n) => l10n.order_stage_preparing,
+    sub: (l10n) => l10n.order_stage_preparing_sub,
   ),
   StageStep(
     status: OrderStatus.ready,
-    label: 'Ready',
-    sub: 'At the counter',
     icon: LucideIcons.package_check,
+    label: (l10n) => l10n.order_stage_ready,
+    sub: (l10n) => l10n.order_stage_ready_sub,
   ),
   StageStep(
     status: OrderStatus.completed,
-    label: 'Served',
-    sub: 'Enjoy!',
     icon: LucideIcons.sparkles,
+    label: (l10n) => l10n.order_stage_served,
+    sub: (l10n) => l10n.order_stage_served_sub,
   ),
 ];
 
+/// Index of the tracker stage for [status]; -1 when the order was cancelled.
+int stageIndexFor(OrderStatus status) {
+  switch (status) {
+    case OrderStatus.pending:
+    case OrderStatus.confirmed:
+      return 0;
+    case OrderStatus.preparing:
+      return 1;
+    case OrderStatus.ready:
+      return 2;
+    case OrderStatus.completed:
+      return 3;
+    case OrderStatus.cancelled:
+      return -1;
+  }
+}
+
+/// Viewport width from which the tracker lays its stages out in a row.
+const double kTrackerHorizontalBreakpoint = 768;
+
+/// Ordered → Preparing → Ready → Served, horizontal on wide screens and a
+/// vertical timeline on phones.
 class DobarProgressTracker extends StatelessWidget {
   final OrderStatus currentStatus;
 
@@ -53,377 +75,398 @@ class DobarProgressTracker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dobarColors = context.dobarColors;
+    final l10n = AppLocalizations.of(context)!;
+    final style = TrackingStyle.of(context);
+    final index = stageIndexFor(currentStatus);
+    final isReady =
+        currentStatus == OrderStatus.ready ||
+        currentStatus == OrderStatus.completed;
+    final wide =
+        MediaQuery.sizeOf(context).width >= kTrackerHorizontalBreakpoint;
 
-    // Map internal status to index
-    int currentIndex = _stages.indexWhere((s) => s.status == currentStatus);
-    // If pending, it's before confirmed (0)
-    if (currentIndex == -1) {
-      if (currentStatus == OrderStatus.pending) {
-        currentIndex = -1; // Not yet at first stage
-      } else {
-        // Cancelled or similar, maybe show as served if we want to finish
-        currentIndex = _stages.length - 1;
+    String sub(int i) {
+      // Not confirmed yet: say so instead of the stage's "Confirmed".
+      if (i == 0 && currentStatus == OrderStatus.pending) {
+        return l10n.order_status_pending;
       }
+      return _stages[i].sub(l10n);
     }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth > 600) {
-          return _buildHorizontal(context, dobarColors, currentIndex);
-        }
-        return _buildVertical(context, dobarColors, currentIndex);
-      },
+    final stages = [
+      for (var i = 0; i < _stages.length; i++)
+        _StageView(
+          step: _stages[i],
+          label: _stages[i].label(l10n),
+          sub: sub(i),
+          completed: i < index,
+          active: i == index,
+          isReady: isReady,
+          style: style,
+        ),
+    ];
+
+    return wide
+        ? _Horizontal(stages: stages, index: index, style: style, l10n: l10n)
+        : _Vertical(stages: stages, index: index, style: style, l10n: l10n);
+  }
+}
+
+class _StageView {
+  final StageStep step;
+  final String label;
+  final String sub;
+  final bool completed;
+  final bool active;
+  final bool isReady;
+  final TrackingStyle style;
+
+  const _StageView({
+    required this.step,
+    required this.label,
+    required this.sub,
+    required this.completed,
+    required this.active,
+    required this.isReady,
+    required this.style,
+  });
+
+  Color get accent => isReady ? style.success : barzGold;
+
+  Color get labelColor => active || completed
+      ? style.foreground
+      : style.mutedForeground.withValues(alpha: 0.6);
+}
+
+class _StageDot extends StatelessWidget {
+  final _StageView stage;
+  final double holder;
+  final double idleOpacity;
+
+  const _StageDot({
+    required this.stage,
+    required this.holder,
+    required this.idleOpacity,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final style = stage.style;
+    final idle = !stage.completed && !stage.active;
+    final BoxDecoration decoration;
+    if (stage.completed) {
+      decoration = BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: TrackingStyle.goldGradient,
+        boxShadow: TrackingStyle.glow(barzGold),
+      );
+    } else if (stage.active) {
+      decoration = stage.isReady
+          ? BoxDecoration(
+              shape: BoxShape.circle,
+              color: style.success,
+              boxShadow: TrackingStyle.glow(style.success, strength: 0.55),
+            )
+          : BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: TrackingStyle.goldGradient,
+              boxShadow: [
+                BoxShadow(
+                  color: barzGold.withValues(alpha: 0.55),
+                  blurRadius: 60,
+                ),
+              ],
+            );
+    } else {
+      decoration = BoxDecoration(
+        shape: BoxShape.circle,
+        color: style.muted,
+        border: Border.all(color: style.border),
+      );
+    }
+
+    return SizedBox(
+      width: holder,
+      height: holder,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          if (stage.active) PulseRing(color: stage.accent, size: holder + 16),
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 500),
+            opacity: idle ? idleOpacity : 1,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 500),
+              width: 48,
+              height: 48,
+              decoration: decoration,
+              child: Icon(
+                stage.completed ? LucideIcons.check : stage.step.icon,
+                size: 20,
+                color: idle ? style.mutedForeground : barzDark,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
 
-  Widget _buildHorizontal(
-    BuildContext context,
-    DobarColors colors,
-    int currentIndex,
-  ) {
+class _Horizontal extends StatelessWidget {
+  final List<_StageView> stages;
+  final int index;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+
+  const _Horizontal({
+    required this.stages,
+    required this.index,
+    required this.style,
+    required this.l10n,
+  });
+
+  static const _ease = Cubic(0.22, 1, 0.36, 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final fraction = index <= 0 ? 0.0 : index / (stages.length - 1);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final trackWidth =
-            constraints.maxWidth - 80; // 40 left + 40 right padding
-        final maxWidth = trackWidth > 0
-            ? trackWidth
-            : 400; // Fallback for edge cases
-
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Column(
-            children: [
-              Stack(
-                children: [
-                  // Background track
-                  Positioned(
-                    top: 24,
-                    left: 40,
-                    right: 40,
-                    child: Container(
-                      height: 4,
+        final width = constraints.maxWidth;
+        return Stack(
+          children: [
+            Positioned(
+              left: width * 0.1,
+              right: width * 0.1,
+              top: 44,
+              height: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: style.muted,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Positioned(
+              left: width * 0.1,
+              top: 44,
+              height: 4,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: fraction),
+                duration: trackingMotionEnabled(context)
+                    ? const Duration(milliseconds: 1200)
+                    : Duration.zero,
+                curve: _ease,
+                builder: (context, value, _) => ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: SizedBox(
+                    width: value * width * 0.8,
+                    child: const DecoratedBox(
                       decoration: BoxDecoration(
-                        color: colors.labelPrimary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(2),
+                        gradient: TrackingStyle.lineGradient,
                       ),
+                      child: ShimmerSweep(),
                     ),
                   ),
-                  // Filled track - using Container with explicit width instead of FractionallySizedBox
-                  Positioned(
-                    top: 24,
-                    left: 40,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(
-                        begin: 0.0,
-                        end: currentIndex == -1
-                            ? 0.0
-                            : (currentIndex / (_stages.length - 1)),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < stages.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: _column(stages[i]).entrance(
+                        context,
+                        delay: Duration(milliseconds: 100 * i),
+                        dy: 10,
                       ),
-                      duration: const Duration(milliseconds: 1200),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, value, child) {
-                        final progressWidth = value * maxWidth * 0.8;
-                        final safeWidth =
-                            progressWidth.isNaN || progressWidth.isInfinite
-                            ? 0.0
-                            : (progressWidth < 0 ? 0.0 : progressWidth);
-
-                        return Container(
-                          width: safeWidth,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                barzGold,
-                                barzGold.withValues(alpha: 0.7),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(2),
-                            boxShadow: [
-                              BoxShadow(
-                                color: barzGold.withValues(alpha: 0.3),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
                     ),
-                  ).animate().shimmer(
-                    duration: const Duration(seconds: 2),
-                    color: barzGold.withValues(alpha: 0.2),
-                  ),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: List.generate(_stages.length, (i) {
-                      final completed = i < currentIndex;
-                      final active = i == currentIndex;
-                      final stage = _stages[i];
-
-                      return Expanded(
-                        child: Column(
-                          children: [
-                            _StageDot(
-                              colors: colors,
-                              completed: completed,
-                              active: active,
-                              icon: stage.icon,
-                              isReady:
-                                  currentStatus == OrderStatus.ready ||
-                                  currentStatus == OrderStatus.completed,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              stage.label,
-                              style: TextStyle(
-                                color: active || completed
-                                    ? null
-                                    : colors.labelPrimary.withValues(
-                                        alpha: 0.6,
-                                      ),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                            ),
-                            Text(
-                              active ? 'NOW' : stage.sub,
-                              style: TextStyle(
-                                color: active
-                                    ? barzGold
-                                    : colors.labelPrimary.withValues(
-                                        alpha: 0.4,
-                                      ),
-                                fontSize: 10,
-                                letterSpacing: 1.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                  ),
+                  ],
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildVertical(
-    BuildContext context,
-    DobarColors colors,
-    int currentIndex,
-  ) {
+  Widget _column(_StageView stage) {
     return Column(
-      children:
-          List.generate(_stages.length, (i) {
-                final completed = i < currentIndex;
-                final active = i == currentIndex;
-                final stage = _stages[i];
-                final isLast = i == _stages.length - 1;
-
-                return IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Column(
-                        children: [
-                          _StageDot(
-                            colors: colors,
-                            completed: completed,
-                            active: active,
-                            icon: stage.icon,
-                            isReady:
-                                currentStatus == OrderStatus.ready ||
-                                currentStatus == OrderStatus.completed,
-                          ),
-                          if (!isLast)
-                            Expanded(
-                              child: Container(
-                                width: 2,
-                                margin: const EdgeInsets.symmetric(vertical: 8),
-                                color: colors.labelPrimary.withValues(
-                                  alpha: 0.1,
-                                ),
-                                child: active
-                                    ? null
-                                    : (completed
-                                          ? Container(color: barzGold)
-                                          : null),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 14, bottom: 24),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    stage.label,
-                                    style: TextStyle(
-                                      color: active || completed
-                                          ? null
-                                          : colors.labelPrimary.withValues(
-                                              alpha: 0.6,
-                                            ),
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                  if (active)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            (currentStatus == OrderStatus.ready
-                                                    ? Colors.green
-                                                    : barzGold)
-                                                .withValues(alpha: 0.1),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Text(
-                                        'NOW',
-                                        style: TextStyle(
-                                          color:
-                                              currentStatus == OrderStatus.ready
-                                              ? pixGreen
-                                              : barzGold,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          letterSpacing: 1,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              Text(
-                                stage.sub,
-                                style: TextStyle(
-                                  color: active
-                                      ? colors.labelPrimary.withValues(
-                                          alpha: 0.8,
-                                        )
-                                      : colors.labelPrimary.withValues(
-                                          alpha: 0.4,
-                                        ),
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              })
-              .animate(interval: const Duration(milliseconds: 80))
-              .fadeIn(duration: const Duration(milliseconds: 500))
-              .slideX(begin: -0.1),
+      children: [
+        _StageDot(stage: stage, holder: 56, idleOpacity: 0.4),
+        const SizedBox(height: 12),
+        Text(
+          stage.label,
+          textAlign: TextAlign.center,
+          style: TrackingStyle.display(fontSize: 14, color: stage.labelColor),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          (stage.active ? l10n.order_stage_now : stage.sub).toUpperCase(),
+          textAlign: TextAlign.center,
+          style: style.caption(
+            fontSize: 11,
+            tracking: 0.15,
+            color: stage.active
+                ? barzGold
+                : style.mutedForeground.withValues(alpha: 0.5),
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _StageDot extends StatelessWidget {
-  final DobarColors colors;
-  final bool completed;
-  final bool active;
-  final IconData icon;
-  final bool isReady;
+class _Vertical extends StatelessWidget {
+  final List<_StageView> stages;
+  final int index;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
 
-  const _StageDot({
-    required this.colors,
-    required this.completed,
-    required this.active,
-    required this.icon,
-    required this.isReady,
+  const _Vertical({
+    required this.stages,
+    required this.index,
+    required this.style,
+    required this.l10n,
   });
 
   @override
   Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Column(
+        children: [
+          for (var i = 0; i < stages.length; i++)
+            _row(context, stages[i], i).entrance(
+              context,
+              delay: Duration(milliseconds: 80 * i),
+              dy: 0,
+              dx: -10,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, _StageView stage, int i) {
+    final isLast = i == stages.length - 1;
     return Stack(
-      alignment: Alignment.center,
       children: [
-        if (active)
-          Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isReady ? pixGreen : barzGold,
-                ),
-              )
-              .animate(onPlay: (c) => c.repeat())
-              .scale(
-                begin: const Offset(1, 1),
-                end: const Offset(1.6, 1.6),
-                duration: const Duration(milliseconds: 1500),
-                curve: Curves.easeOutCubic,
-              )
-              .fadeOut(
-                duration: const Duration(milliseconds: 1500),
-                curve: Curves.easeOutCubic,
-              ),
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: completed || active
-                ? (active && isReady ? pixGreen : barzGold)
-                : colors.labelPrimary.withValues(alpha: 0.05),
-            border: Border.all(
-              color: completed || active
-                  ? Colors.transparent
-                  : colors.labelPrimary.withValues(alpha: 0.2),
-            ),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                      color: (isReady ? pixGreen : barzGold).withValues(
-                        alpha: 0.6,
+        if (!isLast)
+          Positioned(
+            left: 23,
+            top: 48,
+            bottom: 0,
+            width: 2,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(1),
+              child: ColoredBox(
+                color: style.muted,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: i < index ? 1.0 : 0.0),
+                    duration: trackingMotionEnabled(context)
+                        ? const Duration(milliseconds: 800)
+                        : Duration.zero,
+                    curve: Curves.easeOut,
+                    builder: (context, value, _) => FractionallySizedBox(
+                      heightFactor: value,
+                      widthFactor: 1,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [barzGold, barzGoldLight],
+                          ),
+                        ),
+                        child: ShimmerSweep(axis: Axis.vertical),
                       ),
-                      blurRadius: 20,
-                      spreadRadius: 2,
                     ),
-                  ]
-                : completed
-                ? [
-                    BoxShadow(
-                      color: barzGold.withValues(alpha: 0.3),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Center(
-            child: Icon(
-              completed ? Icons.check : icon,
-              size: 20,
-              color: completed || active
-                  ? barzDark
-                  : colors.labelPrimary.withValues(alpha: 0.3),
+                  ),
+                ),
+              ),
             ),
+          ),
+        Padding(
+          padding: EdgeInsets.only(bottom: isLast ? 0 : 24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _StageDot(stage: stage, holder: 48, idleOpacity: 0.5),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              stage.label,
+                              style: TrackingStyle.display(
+                                color: stage.labelColor,
+                              ),
+                            ),
+                          ),
+                          if (stage.active) _NowPill(stage: stage, l10n: l10n),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        stage.sub,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: stage.active
+                              ? style.mutedForeground
+                              : style.mutedForeground.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _NowPill extends StatelessWidget {
+  final _StageView stage;
+  final AppLocalizations l10n;
+
+  const _NowPill({required this.stage, required this.l10n});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = stage.accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        l10n.order_stage_now.toUpperCase(),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 1.8,
+          color: stage.isReady ? color : barzGold,
+        ),
+      ),
     );
   }
 }

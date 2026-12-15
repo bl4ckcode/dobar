@@ -15,6 +15,7 @@ from .order_payments import (
     begin_order_refund,
     charge_order,
     complete_order_refund,
+    confirm_paid_order,
     customer_for_payment,
     fail_order_refund,
     operation_key,
@@ -704,6 +705,12 @@ async def dpe_webhook(
             await transaction.rollback()
             transaction_committed = True
             await settle_order_rewards(database, db_order)
+            # A synchronous card charge marks the order paid before this webhook
+            # arrives; the webhook still owes the pending -> confirmed move.
+            if payload.status == "succeeded" and await confirm_paid_order(
+                database, order_id, f"payment webhook ({payload.event})"
+            ):
+                return {"status": "processed", "payment_status": "paid"}
             return {"status": "ignored", "reason": "already_processed"}
             
         if payload.status not in ("succeeded", "failed", "declined", "pending", "processing", "authorized"):
@@ -735,7 +742,9 @@ async def dpe_webhook(
                 "order_id": order_id,
                 "status": new_order_status,
                 "updated_by_user_id": db_order["user_id"],
-                "notes": f"System updated status via payment webhook ({payload.event})"
+                "notes": f"System updated status via payment webhook ({payload.event})",
+                # Explicit: `databases` does not apply SQLAlchemy Python-side defaults.
+                "timestamp": datetime.utcnow(),
             }
             await database.execute(
                 OrderStatusHistoryModel.__table__.insert().values(**history_data)

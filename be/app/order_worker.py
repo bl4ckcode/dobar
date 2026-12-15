@@ -1,4 +1,7 @@
 import asyncio
+import logging
+import os
+import socket
 from app.order_queue import OrderQueueConsumer
 from app.bars_and_restaurants.services.connection_manager import notify_new_order, notify_order_status_change
 from app.bars_and_restaurants.services.push_notifications import (
@@ -103,14 +106,38 @@ async def handle_order_cancelled(order_id: int, data: dict):
             )
 
 
+logger = logging.getLogger(__name__)
+
+
+def default_consumer_name() -> str:
+    """One consumer per machine: Redis gives each stream event to one consumer
+    of the group, and connection_manager fans WebSocket messages out to every
+    machine through Redis pub/sub."""
+    return os.getenv("FLY_MACHINE_ID") or socket.gethostname() or "worker-1"
+
+
 async def start_order_worker(consumer_name: str = "worker-1"):
     consumer = OrderQueueConsumer(consumer_name)
     consumer.on("order.created", handle_order_created)
     consumer.on("order.status_changed", handle_status_change)
     consumer.on("order.cancelled", handle_order_cancelled)
 
-    print(f"Starting order queue worker: {consumer_name}")
+    logger.info("Starting order queue worker: %s", consumer_name)
     await consumer.start()
+
+
+async def run_order_worker(consumer_name: str | None = None, retry_delay: float = 5.0):
+    """Keep the order worker alive for the app's lifetime (startup Redis
+    failures are retried instead of killing the task)."""
+    name = consumer_name or default_consumer_name()
+    while True:
+        try:
+            await start_order_worker(name)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Order queue worker stopped; restarting", exc_info=True)
+        await asyncio.sleep(retry_delay)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,11 @@ class NotificationNavigationHandler {
       '[NotificationHandler] Handling notification: ${notification.type}',
     );
 
+    // Navigate only when the user tapped the notification. A message that
+    // arrives while the app is open is already announced in-app (order status
+    // changes: ActiveOrderHost) and must not pull the user to another page.
+    if (!notification.opened) return;
+
     // Only handle order updates for now (DOB-35)
     if (notification.type == NotificationType.orderUpdate ||
         notification.type == NotificationType.newOrder) {

@@ -49,21 +49,31 @@ class BarzNotification {
   final Map<String, dynamic> data;
   final DateTime timestamp;
 
+  /// True when the user tapped the notification (app opened from it or a
+  /// local notification was tapped); false when it merely arrived while the
+  /// app was in the foreground.
+  final bool opened;
+
   BarzNotification({
     required this.type,
     required this.title,
     required this.body,
     required this.data,
     required this.timestamp,
+    this.opened = false,
   });
 
-  factory BarzNotification.fromRemoteMessage(RemoteMessage message) {
+  factory BarzNotification.fromRemoteMessage(
+    RemoteMessage message, {
+    bool opened = false,
+  }) {
     return BarzNotification(
       type: NotificationType.fromString(message.data['type']),
       title: message.notification?.title ?? message.data['title'] ?? 'BARZ',
       body: message.notification?.body ?? message.data['body'] ?? '',
       data: message.data,
       timestamp: message.sentTime ?? DateTime.now(),
+      opened: opened,
     );
   }
 
@@ -273,6 +283,7 @@ class NotificationService {
               body: data['body'] ?? '',
               data: data,
               timestamp: DateTime.now(),
+              opened: true,
             );
             _notificationController.add(notification);
           } catch (e) {
@@ -312,7 +323,10 @@ class NotificationService {
   }
 
   void _handleMessageOpenedApp(RemoteMessage message) {
-    final notification = BarzNotification.fromRemoteMessage(message);
+    final notification = BarzNotification.fromRemoteMessage(
+      message,
+      opened: true,
+    );
     debugPrint('[FCM] Message opened app: ${notification.type}');
 
     // Emit to stream for navigation handling

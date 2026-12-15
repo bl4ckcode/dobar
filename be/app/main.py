@@ -42,6 +42,7 @@ from contextlib import asynccontextmanager
 from firebase_admin import initialize_app, credentials
 from .payment.routes import payment_router, pix_router, cards_router, subscription_router
 from .payment.order_payments import refund_reconciliation_worker
+from .order_worker import run_order_worker
 from .payment import close_dpe_client
 from .advertising.routes import advertising_router
 from .bars_and_restaurants.routes.bundles import bundles_router
@@ -97,10 +98,15 @@ async def lifespan(app: FastAPI):
     
     projection_task = asyncio.create_task(projection_worker())
     refund_reconciliation_task = asyncio.create_task(refund_reconciliation_worker())
+    background_tasks = [projection_task, refund_reconciliation_task]
+    # Delivers order status changes to customers (WebSocket + push) and new
+    # orders to bars. Without it, published order events are never consumed.
+    if os.getenv("ORDER_WORKER_ENABLED", "true").lower() == "true" and os.getenv("TESTING", "false").lower() != "true":
+        background_tasks.append(asyncio.create_task(run_order_worker()))
     try:
         yield
     finally:
-        for task in (projection_task, refund_reconciliation_task):
+        for task in background_tasks:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task

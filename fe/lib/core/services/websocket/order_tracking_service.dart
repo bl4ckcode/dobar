@@ -12,9 +12,20 @@ enum OrderStatus {
   completed,
   cancelled;
 
+  /// Maps wire values, including legacy ones (C11-AC03), to a status.
+  /// Unknown values read as pending.
   static OrderStatus fromString(String value) {
+    final normalized = value.trim().toLowerCase();
+    switch (normalized) {
+      case 'done':
+      case 'delivered':
+      case 'served':
+        return OrderStatus.completed;
+      case 'canceled':
+        return OrderStatus.cancelled;
+    }
     return OrderStatus.values.firstWhere(
-      (e) => e.name.toLowerCase() == value.toLowerCase(),
+      (e) => e.name == normalized,
       orElse: () => OrderStatus.pending,
     );
   }
@@ -52,6 +63,28 @@ enum OrderStatus {
         return '❌';
     }
   }
+
+  /// The order is still moving through the bar's pipeline.
+  bool get isActive =>
+      this == OrderStatus.pending ||
+      this == OrderStatus.confirmed ||
+      this == OrderStatus.preparing ||
+      this == OrderStatus.ready;
+
+  /// Position in the pipeline. Statuses only move forward, so a lower rank
+  /// than the one already shown means a stale response.
+  int get rank => switch (this) {
+    OrderStatus.pending => 0,
+    OrderStatus.confirmed => 1,
+    OrderStatus.preparing => 2,
+    OrderStatus.ready => 3,
+    OrderStatus.completed => 4,
+    OrderStatus.cancelled => 4,
+  };
+
+  /// No further status changes are expected.
+  bool get isTerminal =>
+      this == OrderStatus.completed || this == OrderStatus.cancelled;
 
   double get progressValue {
     switch (this) {
@@ -95,6 +128,15 @@ class OrderStatusUpdate {
   }
 }
 
+/// Live status feed for one order (WebSocket in production, fakes in tests).
+abstract class OrderStatusSource {
+  Stream<OrderStatusUpdate> get statusUpdates;
+  Stream<WebSocketState> get connectionState;
+  bool get isConnected;
+  Future<void> startTracking();
+  Future<void> stopTracking();
+}
+
 /// Service for tracking a user's order in real-time
 ///
 /// Usage:
@@ -107,7 +149,7 @@ class OrderStatusUpdate {
 ///
 /// await tracker.startTracking();
 /// ```
-class OrderTrackingService {
+class OrderTrackingService implements OrderStatusSource {
   final int orderId;
   final String token;
 
@@ -132,23 +174,28 @@ class OrderTrackingService {
   }
 
   /// Stream of order status updates
+  @override
   Stream<OrderStatusUpdate> get statusUpdates => _statusController.stream;
 
   /// Current order status
   OrderStatus get currentStatus => _currentStatus;
 
   /// WebSocket connection state
+  @override
   Stream<WebSocketState> get connectionState => _ws.stateStream;
 
   /// Whether currently connected
+  @override
   bool get isConnected => _ws.isConnected;
 
   /// Start tracking the order
+  @override
   Future<void> startTracking() async {
     await _ws.connect();
   }
 
   /// Stop tracking and clean up
+  @override
   Future<void> stopTracking() async {
     await _ws.dispose();
     await _statusController.close();
@@ -176,12 +223,17 @@ class OrderTrackingService {
         _updateStatus(update);
         break;
 
+      case 'heartbeat':
+      case 'payment_status_update':
+        break;
+
       default:
         debugPrint('[OrderTracking] Unknown message type: ${message.type}');
     }
   }
 
   void _updateStatus(OrderStatusUpdate update) {
+    if (_statusController.isClosed) return;
     _currentStatus = update.status;
     _statusController.add(update);
     debugPrint(

@@ -321,3 +321,11 @@ async def test_immediate_payment_rewards_reconcile_once(payer, test_order_in_db,
     assert Decimal(str(wallet["pending_balance"])) == Decimal("2.50")
     reservation = await test_database.fetch_one(ProCouponUsage.__table__.select())
     assert reservation["status"] == ProCouponStatus.REDEEMED
+
+
+async def test_successful_sync_charge_confirms_pending_order(payer, test_order_in_db, dpe):
+    dpe.charge.return_value = {**dpe.charge.return_value, "status": "succeeded"}
+    await charge_order(test_database, dpe, payer, test_order_in_db["id"], {"type": "pix"})
+    order = await test_database.fetch_one(Order.__table__.select().where(Order.id == test_order_in_db["id"]))
+    assert order["payment_status"] == "paid"
+    assert order["status"] == "confirmed"

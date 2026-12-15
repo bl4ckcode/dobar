@@ -316,7 +316,11 @@ async def test_provider_exception_never_reveals_card_reference(gateway, operatio
 
 @pytest.mark.asyncio
 async def test_verified_webhook_resolves_dpe_payment_and_updates_polling(store):
-    payment_store, _ = store
+    payment_store, registry = store
+    provider = MagicMock()
+    provider.get_charge = AsyncMock(return_value={
+        "status": "succeeded", "charge_id": "ch_1", "amount": 29, "metadata": {},
+    })
     payment_store.store_payment(
         "pay_1",
         {
@@ -340,6 +344,7 @@ async def test_verified_webhook_resolves_dpe_payment_and_updates_polling(store):
     with (
         patch("dobar_payment.core.webhooks.WebhookHandler.handle", return_value=payload),
         patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post,
+        patch.object(registry, "get", return_value=provider),
     ):
         post.return_value = MagicMock()
         response, status = await routes.WebhookRoutes.process_gateway_webhook("stone", b"{}", {})
@@ -348,3 +353,4 @@ async def test_verified_webhook_resolves_dpe_payment_and_updates_polling(store):
     assert post.call_args.kwargs["json"]["payment_id"] == "pay_1"
     assert post.call_args.kwargs["json"]["order_id"] == "42"
     assert payment_store.get_payment("pay_1")["status"] == "succeeded"
+    provider.get_charge.assert_awaited_once_with("ch_1")
