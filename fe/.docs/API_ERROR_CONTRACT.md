@@ -89,6 +89,7 @@ All error responses from the API must follow this JSON structure:
 | \`WALLET_LIMIT_EXCEEDED\` | 400 | Wallet limit exceeded | Wallet limit exceeded |
 | \`MINIMUM_AMOUNT_NOT_MET\` | 400 | Minimum payment amount not met | Minimum amount not met |
 | \`MAXIMUM_AMOUNT_EXCEEDED\` | 400 | Maximum payment amount exceeded | Maximum amount exceeded |
+| \`VENUE_PAYMENTS_UNAVAILABLE\` | 409 | Venue has no usable Mercado Pago account (not connected or authorization lapsed) | This venue cannot take in-app payments right now |
 
 ### Order Errors
 

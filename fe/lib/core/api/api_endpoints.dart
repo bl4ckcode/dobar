@@ -23,6 +23,16 @@ class ApiEndpoints {
   static String barLocationConfig(int id) => '/bars/$id/location-config';
   static String barActivePromotions(int id) => '/bars/$id/promotions';
 
+  // Venue payment account (Mercado Pago Split 1:1, spec M01)
+  static String venuePaymentAccount(int barId) =>
+      '/bars/$barId/payment-account';
+  static String mercadoPagoConnect(int barId) =>
+      '/bars/$barId/payment-account/mercadopago/connect';
+  static String mercadoPagoAccount(int barId) =>
+      '/bars/$barId/payment-account/mercadopago';
+  static String checkoutPaymentConfig(int barId) =>
+      '/bars/$barId/payment-config';
+
   // Menus
   static const String menusCreate = '/menus/';
   static const String menuExtract = '/menus/extract';

@@ -25,6 +25,10 @@ class PaymentMethodAPI(BaseModel):
     pix_key: Optional[str] = None
     expires_in: Optional[int] = Field(default=None, ge=60, le=86400)
     installments: int = Field(default=1, ge=1, le=24)
+    # Mercado Pago card payments: the method id (brand, e.g. "master") and issuer
+    # returned with the app-side card token.
+    provider_method_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    issuer_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
 
 
 class CustomerAddressAPI(BaseModel):
@@ -84,6 +88,9 @@ class ChargeRequestAPI(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
     description: Optional[str] = None
     proration_info: Optional[ProrationInfo] = None
+    # Sealed Mercado Pago seller credential (see gateways/mercadopago.py). When
+    # present the charge is created in that venue's account (Split 1:1).
+    seller_credential: Optional[str] = Field(default=None, min_length=1, repr=False)
 
 
 class ChargeResponseAPI(BaseModel):
@@ -97,9 +104,12 @@ class ChargeResponseAPI(BaseModel):
     pix_qr_code: Optional[str] = None
     pix_copia_e_cola: Optional[str] = None
     pix_expires_at: Optional[datetime] = None
+    pix_qr_code_url: Optional[str] = None
+    pix_qr_code_base64: Optional[str] = None
     card_last_four: Optional[str] = None
     card_brand: Optional[str] = None
     proration_credit_cents: Optional[int] = None
+    seller_user_id: Optional[str] = None
 
 
 class RefundRequestAPI(BaseModel):
@@ -107,6 +117,7 @@ class RefundRequestAPI(BaseModel):
     amount_cents: Optional[int] = Field(None, gt=0)
     reason: Optional[str] = None
     idempotency_key: str
+    seller_credential: Optional[str] = Field(default=None, min_length=1, repr=False)
 
 
 class RefundResponseAPI(BaseModel):
@@ -212,3 +223,31 @@ class CaptureResponseAPI(BaseModel):
     amount_cents: int
     gateway: str
     captured_at: datetime
+
+
+class MercadoPagoAuthorizeRequest(BaseModel):
+    state: str = Field(..., min_length=16, max_length=256)
+    code_challenge: Optional[str] = Field(default=None, min_length=43, max_length=128)
+
+
+class MercadoPagoAuthorizeResponse(BaseModel):
+    authorization_url: str
+
+
+class MercadoPagoExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=512, repr=False)
+    code_verifier: Optional[str] = Field(default=None, min_length=43, max_length=128, repr=False)
+
+
+class MercadoPagoRefreshRequest(BaseModel):
+    seller_credential: str = Field(..., min_length=1, repr=False)
+
+
+class MercadoPagoCredentialResponse(BaseModel):
+    seller_credential: str
+    seller_user_id: Optional[str] = None
+    public_key: Optional[str] = None
+    live_mode: bool = False
+    can_refresh: bool = False
+    expires_at: Optional[datetime] = None
+    refresh_after: Optional[datetime] = None

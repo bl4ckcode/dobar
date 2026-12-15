@@ -1284,6 +1284,9 @@
   "payment_billing_state": "State (UF)",
   "payment_billing_required": "Add a billing address to this card to pay with it.",
   "payment_card_token_failed": "Could not validate this card. Check its details and try again.",
+  "payment_card_unsupported": "This card is not accepted here. Try another card or Pix.",
+  "payment_card_not_saved_notice": "This venue charges cards through Mercado Pago. Card details aren't saved: enter your card for each order.",
+  "payment_venue_unavailable": "This venue isn't taking in-app payments right now. Please ask the staff.",
   "payment_card_holder_label": "Cardholder name",
   "payment_card_holder_hint": "Name on card",
   "payment_card_ready": "Card ready to save",
@@ -1503,5 +1506,101 @@
   "otp_no_code": "Didn’t receive code?",
   "otp_resend": "Resend",
   "otp_title": "Confirm your phone number",
-  "otp_instruction": "Enter the code sent to the number"
+  "otp_instruction": "Enter the code sent to the number",
+  "vp_title": "Receive with Mercado Pago",
+  "@vp_title": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_body": "In-app payments go straight to your venue's Mercado Pago account. Dobar never holds your money.",
+  "@vp_body": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_requirements": "You need a verified Mercado Pago business account and the Mercado Pago app.",
+  "@vp_requirements": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_connect": "Connect Mercado Pago",
+  "@vp_connect": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_reconnect": "Reconnect Mercado Pago",
+  "@vp_reconnect": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_disconnect": "Disconnect",
+  "@vp_disconnect": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_connected": "Connected",
+  "@vp_connected": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_testMode": "Test mode",
+  "@vp_testMode": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_needsReconnection": "The Mercado Pago authorization expired or was revoked. Reconnect to keep receiving in-app payments.",
+  "@vp_needsReconnection": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_notActiveYet": "In-app payments will use this account as soon as Mercado Pago is turned on at Dobar.",
+  "@vp_notActiveYet": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_ownerOnly": "Only the venue owner can connect or change this account.",
+  "@vp_ownerOnly": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_loadFailed": "We couldn't load the Mercado Pago status.",
+  "@vp_loadFailed": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_connectFailed": "We couldn't open Mercado Pago. Try again.",
+  "@vp_connectFailed": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_disconnectFailed": "We couldn't disconnect the account. Try again.",
+  "@vp_disconnectFailed": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_forbidden": "You don't have permission to manage this venue's payments.",
+  "@vp_forbidden": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_retry": "Try again",
+  "@vp_retry": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_disconnectTitle": "Disconnect Mercado Pago?",
+  "@vp_disconnectTitle": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_disconnectBody": "Customers won't be able to pay in the app at this venue until you connect an account again.",
+  "@vp_disconnectBody": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_cancel": "Cancel",
+  "@vp_cancel": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_resultConnected": "Mercado Pago connected.",
+  "@vp_resultConnected": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_resultError": "We couldn't connect Mercado Pago. Try again.",
+  "@vp_resultError": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_resultDenied": "The connection was cancelled on Mercado Pago.",
+  "@vp_resultDenied": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_afterCreate": "In-app payments go straight to your venue's Mercado Pago account. You'll connect it right after the venue is created.",
+  "@vp_afterCreate": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_settingsSection": "Payments",
+  "@vp_settingsSection": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  }
 }

@@ -58,6 +58,9 @@ class DPEPaymentMethod(BaseModel):
     provider: Optional[TokenProvider] = None
     pix_key: Optional[str] = None
     installments: int = Field(default=1, ge=1, le=24)
+    # Mercado Pago one-off card (spec M01): brand id and issuer from app-side tokenization.
+    provider_method_id: Optional[str] = Field(default=None, max_length=40, pattern=r"^[a-z0-9_]+$")
+    issuer_id: Optional[str] = Field(default=None, max_length=20, pattern=r"^[0-9]+$")
 
 
 class CustomerInfo(BaseModel):

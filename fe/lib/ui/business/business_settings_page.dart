@@ -15,6 +15,7 @@ import 'package:barz/features/business_settings/presentation/bloc/business_setti
 import 'package:barz/features/business_settings/presentation/bloc/business_settings_event.dart';
 import 'package:barz/features/business_settings/presentation/bloc/business_settings_state.dart';
 import 'package:barz/l10n/app_localizations.dart';
+import 'package:barz/features/venue_payments/presentation/mercadopago_connect_card.dart';
 
 class BusinessSettingsPage extends StatelessWidget {
   const BusinessSettingsPage({super.key});
@@ -158,6 +159,19 @@ class BusinessSettingsPage extends StatelessWidget {
                         .animate()
                         .fadeIn(delay: 200.ms)
                         .slideY(begin: 0.1, end: 0),
+
+                    // M01: the venue's own Mercado Pago account receives in-app payments.
+                    if (activeBar.role == BarRole.owner ||
+                        activeBar.hasPermission(Permission.billingView)) ...[
+                      _SectionHeader(label: l10n.vp_settingsSection),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: MercadoPagoConnectCard(
+                          barId: activeBar.barId,
+                          canManage: activeBar.role == BarRole.owner,
+                        ),
+                      ),
+                    ],
 
                     _SectionHeader(label: l10n.settings_legal_compliance),
 

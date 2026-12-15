@@ -28,6 +28,7 @@ import 'package:barz/features/session/session_injection.dart';
 import 'package:barz/features/trending/trending_injection.dart';
 import 'package:barz/features/notifications/notifications_injection.dart';
 import 'package:barz/features/legal/legal_injection.dart';
+import 'package:barz/features/venue_payments/venue_payments_injection.dart';
 import 'package:barz/features/user/user_injection.dart';
 import 'package:barz/features/staff/staff_injection.dart';
 import 'package:barz/features/business_settings/business_settings_injection.dart';
@@ -62,6 +63,7 @@ Future<void> initInjections() async {
   initLegalInjection();
   initStaff();
   initBusinessSettings();
+  initVenuePaymentsInjection();
   await initSessionInjection();
 }
 

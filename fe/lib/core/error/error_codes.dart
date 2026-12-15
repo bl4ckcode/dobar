@@ -57,6 +57,10 @@ enum ErrorCode {
   walletLimitExceeded('WALLET_LIMIT_EXCEEDED', 'Wallet limit exceeded'),
   minimumAmountNotMet('MINIMUM_AMOUNT_NOT_MET', 'Minimum amount not met'),
   maximumAmountExceeded('MAXIMUM_AMOUNT_EXCEEDED', 'Maximum amount exceeded'),
+  venuePaymentsUnavailable(
+    'VENUE_PAYMENTS_UNAVAILABLE',
+    'This venue cannot take in-app payments right now',
+  ),
 
   promotionExpired('PROMOTION_EXPIRED', 'Promotion has expired'),
   promotionNotApplicable(

@@ -34,6 +34,10 @@ jobs:
         id: order_lifecycle_specs
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: python -m tools.agent_workflow --catalog order-lifecycle validate
+      - name: Validate payment-provider specifications
+        id: payment_provider_specs
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: python -m tools.agent_workflow --catalog payment-provider validate
       - name: Test workflow tooling
         id: tests
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

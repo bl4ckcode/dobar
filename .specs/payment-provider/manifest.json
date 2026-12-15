@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "expected_ids": ["M01"],
+  "required_checks": ["foundation", "product-e2e"],
+  "specs": ["M01-mercadopago-marketplace.md"],
+  "requirements": "requirements.json"
+}

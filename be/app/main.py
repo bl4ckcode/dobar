@@ -42,6 +42,8 @@ from contextlib import asynccontextmanager
 from firebase_admin import initialize_app, credentials
 from .payment.routes import payment_router, pix_router, cards_router, subscription_router
 from .payment.order_payments import refund_reconciliation_worker
+from .payment.venue_accounts import venue_account_refresh_worker
+from .payment.venue_account_routes import venue_account_router
 from .payment import close_dpe_client
 from .advertising.routes import advertising_router
 from .bars_and_restaurants.routes.bundles import bundles_router
@@ -97,10 +99,14 @@ async def lifespan(app: FastAPI):
     
     projection_task = asyncio.create_task(projection_worker())
     refund_reconciliation_task = asyncio.create_task(refund_reconciliation_worker())
+    background_tasks = [projection_task, refund_reconciliation_task]
+    if os.getenv("TESTING", "false").lower() != "true":
+        # Renews venue Mercado Pago credentials before they expire (no-op while the flag is off).
+        background_tasks.append(asyncio.create_task(venue_account_refresh_worker()))
     try:
         yield
     finally:
-        for task in (projection_task, refund_reconciliation_task):
+        for task in background_tasks:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -240,6 +246,7 @@ app.include_router(promotions_router)
 app.include_router(ws_router)
 app.include_router(bar_owners_router)
 app.include_router(payment_router)
+app.include_router(venue_account_router)
 app.include_router(pix_router)
 app.include_router(subscription_router)
 app.include_router(cards_router)

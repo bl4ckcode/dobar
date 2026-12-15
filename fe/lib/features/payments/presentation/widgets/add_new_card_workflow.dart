@@ -13,11 +13,21 @@ class AddNewCardWorkflow extends StatefulWidget {
   final VoidCallback onClose;
   final Function(Map<String, String>) onComplete;
 
+  /// Replaces the default app-wide tokenizer, e.g. a venue's Mercado Pago
+  /// account. Returns the entries passed to [onComplete] with the card's
+  /// brand, last4 and expiry.
+  final Future<Map<String, String>> Function(CardDetails card)? tokenizeCard;
+
+  /// False skips the billing-address step (one-off Mercado Pago cards).
+  final bool collectBillingAddress;
+
   const AddNewCardWorkflow({
     super.key,
     required this.isDark,
     required this.onClose,
     required this.onComplete,
+    this.tokenizeCard,
+    this.collectBillingAddress = true,
   });
 
   @override
@@ -70,10 +80,17 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
 
   bool _isInit = false;
 
+  List<AddCardStep> get _steps => widget.collectBillingAddress
+      ? AddCardStep.values
+      : const [
+          AddCardStep.number,
+          AddCardStep.expiry,
+          AddCardStep.name,
+          AddCardStep.confirm,
+        ];
+
   void _updateProgress() {
-    double targetProgress =
-        (AddCardStep.values.indexOf(_currentStep) + 1) /
-        AddCardStep.values.length;
+    double targetProgress = (_steps.indexOf(_currentStep) + 1) / _steps.length;
 
     double beginValue = 0.0;
     if (_isInit) {
@@ -130,10 +147,10 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
   void _handleNext() {
     if (!_isStepValid()) return;
 
-    int nextIndex = AddCardStep.values.indexOf(_currentStep) + 1;
-    if (nextIndex < AddCardStep.values.length) {
+    int nextIndex = _steps.indexOf(_currentStep) + 1;
+    if (nextIndex < _steps.length) {
       setState(() {
-        _currentStep = AddCardStep.values[nextIndex];
+        _currentStep = _steps[nextIndex];
         _updateProgress();
       });
       // Handle focus
@@ -146,10 +163,10 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
 
   void _handleBack() {
     if (_tokenizing) return;
-    int prevIndex = AddCardStep.values.indexOf(_currentStep) - 1;
+    int prevIndex = _steps.indexOf(_currentStep) - 1;
     if (prevIndex >= 0) {
       setState(() {
-        _currentStep = AddCardStep.values[prevIndex];
+        _currentStep = _steps[prevIndex];
         _updateProgress();
       });
     } else {
@@ -172,21 +189,33 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
     final clean = _cardNumber.replaceAll(RegExp(r'\D'), '');
     final expiry = _expiry.split('/');
     final year = int.tryParse(expiry.last) ?? 0;
+    final card = CardDetails(
+      number: clean,
+      holderName: _name,
+      expMonth: int.tryParse(expiry.first) ?? 0,
+      expYear: year < 100 ? 2000 + year : year,
+      cvv: _cvv,
+    );
     try {
-      final token = await getItInjector<CardTokenizer>().tokenize(
-        number: clean,
-        holderName: _name,
-        expMonth: int.tryParse(expiry.first) ?? 0,
-        expYear: year < 100 ? 2000 + year : year,
-        cvv: _cvv,
-      );
+      final custom = widget.tokenizeCard;
+      final tokenized = custom != null
+          ? await custom(card)
+          : {
+              'token': await getItInjector<CardTokenizer>().tokenize(
+                number: card.number,
+                holderName: card.holderName,
+                expMonth: card.expMonth,
+                expYear: card.expYear,
+                cvv: card.cvv,
+              ),
+            };
       if (!mounted) return;
       widget.onComplete({
-        'token': token,
+        ...tokenized,
         'brand': _detectBrand(clean),
         'last4': clean.substring(clean.length - 4),
         'expiry': _expiry,
-        ...?billing?.toFlatMap(),
+        if (widget.collectBillingAddress) ...?billing?.toFlatMap(),
       });
       _cardNumber = '';
       _cvv = '';
@@ -197,6 +226,8 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
       setState(
         () => _tokenError = error.unavailable
             ? l10n.payment_card_unavailable
+            : error.unsupportedCard
+            ? l10n.payment_card_unsupported
             : l10n.payment_card_token_failed,
       );
     } finally {
@@ -227,8 +258,8 @@ class _AddNewCardWorkflowState extends State<AddNewCardWorkflow>
             ),
             Text(
               l10n.payment_card_step(
-                AddCardStep.values.indexOf(_currentStep) + 1,
-                AddCardStep.values.length,
+                _steps.indexOf(_currentStep) + 1,
+                _steps.length,
               ),
               style: TextStyle(
                 fontSize: 14,

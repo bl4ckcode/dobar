@@ -15,6 +15,8 @@ import 'package:barz/features/bars/domain/repositories/venue_draft_repository.da
 import 'package:barz/features/bars/domain/models/venue_draft.dart';
 import 'package:barz/features/bars/presentation/bloc/venue_draft_cubit.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
+import 'package:barz/features/venue_payments/presentation/mercadopago_connect_card.dart';
+import 'package:barz/features/venue_payments/presentation/venue_payment_account_cubit.dart';
 import 'package:barz/l10n/app_localizations.dart';
 
 class VenueRegistrationView extends StatefulWidget {
@@ -460,6 +462,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _notice(t.vp_afterCreate),
           Text(
             summary['masked'] as String? ?? '',
             style: Theme.of(context).textTheme.titleLarge,
@@ -491,6 +494,9 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // M01: in-app payments settle in the venue's Mercado Pago account,
+        // which can only be connected once the venue exists.
+        _notice(t.vp_afterCreate),
         _notice(t.b02_optional),
         Wrap(
           spacing: 8,
@@ -953,6 +959,15 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 16),
+            // The creator owns the new venue, so they can connect right away.
+            if (cubit.state.draft?.barId != null &&
+                getItInjector.isRegistered<VenuePaymentAccountCubit>()) ...[
+              MercadoPagoConnectCard(
+                barId: cubit.state.draft!.barId!,
+                canManage: true,
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_accessFailed) _notice(t.b02_accessFailed, error: true),
             if (_entering) const LinearProgressIndicator(),
             _button(

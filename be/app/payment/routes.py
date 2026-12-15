@@ -48,6 +48,7 @@ from .schemas import (
 from .models import IdempotencyKey, PaymentCard
 from . import get_payment_gateway, PaymentGateway, get_dpe_client, DPEClient
 from .dpe_client import DPE_SERVICE_SECRET
+from . import venue_accounts
 
 payment_router = APIRouter(prefix="/payments", tags=["Payments"])
 
@@ -262,11 +263,18 @@ async def create_refund_v2(
 
     dpe = get_dpe_client()
     try:
+        # Mercado Pago refunds run in the venue's account and need its credential.
+        seller_credential = None
+        if venue_accounts.mercadopago_purchases_enabled():
+            seller_credential = await venue_accounts.optional_seller_credential(
+                database, dpe, order["bar_id"]
+            )
         result = await dpe.refund(
             payment_id=request.payment_id,
             amount=request.amount,
             reason=request.reason,
             idempotency_key=idempotency_key,
+            **({"seller_credential": seller_credential} if seller_credential else {}),
         )
     except httpx.TimeoutException:
         # Outcome unknown: the refund stays pending (still subtracted) until a

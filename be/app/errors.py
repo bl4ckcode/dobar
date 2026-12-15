@@ -55,6 +55,9 @@ class ErrorCode(str, Enum):
     WALLET_LIMIT_EXCEEDED = "WALLET_LIMIT_EXCEEDED"
     MINIMUM_AMOUNT_NOT_MET = "MINIMUM_AMOUNT_NOT_MET"
     MAXIMUM_AMOUNT_EXCEEDED = "MAXIMUM_AMOUNT_EXCEEDED"
+    # The venue has no usable payment account (Mercado Pago not connected or
+    # its authorization lapsed): in-app payment is unavailable there.
+    VENUE_PAYMENTS_UNAVAILABLE = "VENUE_PAYMENTS_UNAVAILABLE"
     
     # Order Errors
     ORDER_NOT_FOUND = "ORDER_NOT_FOUND"
@@ -127,6 +130,7 @@ ERROR_MESSAGES: Dict[ErrorCode, str] = {
     ErrorCode.WALLET_LIMIT_EXCEEDED: "Wallet limit exceeded",
     ErrorCode.MINIMUM_AMOUNT_NOT_MET: "Minimum amount not met",
     ErrorCode.MAXIMUM_AMOUNT_EXCEEDED: "Maximum amount exceeded",
+    ErrorCode.VENUE_PAYMENTS_UNAVAILABLE: "This venue cannot take in-app payments right now",
     
     ErrorCode.ORDER_NOT_FOUND: "Order not found",
     ErrorCode.ORDER_CANCELLED: "Order has been cancelled",
