@@ -1,5 +1,6 @@
 import 'package:barz/core/api/api_endpoints.dart';
 import 'package:barz/core/network/dio_network.dart';
+import 'package:barz/core/services/websocket/order_tracking_service.dart';
 import 'package:barz/core/services/websocket/websocket_service.dart';
 import 'package:barz/core/services/token_storage_service.dart';
 import 'package:barz/core/utils/injections.dart';
@@ -15,6 +16,7 @@ import 'package:barz/features/orders/domain/usecases/live_orders_usecases.dart';
 import 'package:barz/features/orders/domain/usecases/order_usecase.dart';
 import 'package:barz/features/orders/presentation/bloc/live_orders_bloc.dart';
 import 'package:barz/features/orders/presentation/bloc/order_bloc.dart';
+import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
 
@@ -50,6 +52,19 @@ Future<void> initOrdersInjection() async {
 
   getItInjector.registerFactory<OrderBloc>(
     () => OrderBloc(orderUsecase: getItInjector<OrderUsecase>()),
+  );
+
+  // App-wide: one live feed for the customer's in-progress order.
+  getItInjector.registerLazySingleton<ActiveOrderCubit>(
+    () => ActiveOrderCubit(
+      orderUsecase: getItInjector<OrderUsecase>(),
+      sourceFactory: (orderId) async {
+        final token = await getItInjector<TokenStorageService>()
+            .getAccessToken();
+        if (token == null || token.isEmpty) return null;
+        return OrderTrackingService(orderId: orderId, token: token);
+      },
+    ),
   );
 
   getItInjector.registerLazySingleton<LiveOrdersRemoteDataSource>(

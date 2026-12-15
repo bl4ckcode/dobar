@@ -210,6 +210,12 @@ async def get_order_timeline(
     status_history = await database.fetch_all(history_query)
     
     order_dict = dict(db_order)
+    # Additive: the customer tracking page shows the venue name.
+    from app.bars_and_restaurants.models.relational_models import Bar
+    bar_row = await database.fetch_one(
+        Bar.__table__.select().with_only_columns(Bar.name).where(Bar.id == db_order["bar_id"])
+    )
+    order_dict["bar_name"] = bar_row["name"] if bar_row else None
     from ..schemas.orders import OrderItem as OrderItemSchema
     items_serialized = [
         OrderItemSchema(

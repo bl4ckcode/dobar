@@ -1,3 +1,5 @@
+import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
+import 'package:barz/features/orders/presentation/widgets/active_order_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -224,6 +226,20 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
                         const SizedBox(height: BarzSpacing.sm),
                         Expanded(child: _buildScrollBody(context, colors)),
                       ],
+                    ),
+                  ),
+                ),
+                // Shortcut back to the order being prepared.
+                Positioned(
+                  left: BarzSpacing.md,
+                  right: BarzSpacing.md,
+                  bottom: BarzSpacing.md,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: ActiveOrderBanner(
+                        cubit: getItInjector<ActiveOrderCubit>(),
+                      ),
                     ),
                   ),
                 ),

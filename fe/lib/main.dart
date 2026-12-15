@@ -18,6 +18,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:barz/core/locale/locale_cubit.dart';
 import 'package:barz/core/locale/locale_notifier.dart';
 import 'package:barz/features/location/presentation/bloc/location_cubit.dart';
+import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
+import 'package:barz/features/orders/presentation/widgets/active_order_host.dart';
+import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -115,6 +118,11 @@ class DobarAppState extends State<DobarApp> with WidgetsBindingObserver {
                   ...PhoneFieldLocalization.delegates,
                 ],
                 supportedLocales: AppLocalizations.supportedLocales,
+                builder: (context, child) => ActiveOrderHost(
+                  cubit: getItInjector<ActiveOrderCubit>(),
+                  sessionBloc: getItInjector<SessionBloc>(),
+                  child: child ?? const SizedBox.shrink(),
+                ),
               );
             },
           );

@@ -724,6 +724,25 @@ class HealthRoutes:
         ), 200
 
 
+async def _pagarme_provider_state(event_type: str, data: Dict[str, Any]) -> Dict[str, Any] | None:
+    """Re-read the order (``order.*``) or charge (``charge.*``) a webhook names.
+
+    Returns None when it cannot be read, so the caller answers 5xx and
+    Pagar.me retries the delivery.
+    """
+    gateway = gateway_registry.get("stone")
+    reference = data.get("id") if isinstance(data, dict) else None
+    if not gateway or not isinstance(reference, str) or not reference:
+        return None
+    if event_type.startswith("order."):
+        result = await gateway.get_order(reference)
+    else:
+        result = await gateway.get_charge(reference)
+    if not isinstance(result, dict) or result.get("status") == "error":
+        return None
+    return result
+
+
 class WebhookRoutes:
 
     @staticmethod
@@ -748,6 +767,9 @@ class WebhookRoutes:
                 stripe_secret=stripe_secret,
                 pagarme_secret=pagarme_secret,
                 paypal_secret=paypal_secret,
+                # Dashboard "Habilitar autenticação" (HTTP Basic).
+                pagarme_basic_user=os.getenv("PAGARME_WEBHOOK_USER"),
+                pagarme_basic_password=os.getenv("PAGARME_WEBHOOK_PASSWORD"),
             )
 
             # Verify and parse the payload using core webhooks implementation
@@ -772,7 +794,11 @@ class WebhookRoutes:
                 normalized_status = "failed"
             elif webhook_payload.event_type in ["charge.refunded"]:
                 normalized_status = "refunded"
-            elif webhook_payload.event_type in ["charge.dispute.created", "dispute.created"]:
+            elif webhook_payload.event_type in [
+                "charge.dispute.created",
+                "dispute.created",
+                "charge.chargedback",
+            ]:
                 normalized_status = "disputed"
             else:
                 return {
@@ -795,16 +821,36 @@ class WebhookRoutes:
             backend_secret = os.getenv("DPE_SERVICE_SECRET")
 
             if gateway_name == "stone":
-                order_id = data.get("code") or data.get("order", {}).get("code") or ""
-                # Match provider references to the stable DPE payment ID.
-                payment_id = data.get("id") or payment_id
-                metadata = {**data.get("order", {}).get("metadata", {}), **data.get("metadata", {})}
+                # The body only says *which* order/charge changed. Its state
+                # comes from Pagar.me itself: the v5 docs define no signature.
+                provider = await _pagarme_provider_state(webhook_payload.event_type, data)
+                if provider is None:
+                    logger.warning(
+                        "[%s] Pagar.me webhook %s could not be re-read; asking for a retry",
+                        request_id,
+                        webhook_payload.event_type,
+                    )
+                    return (
+                        ErrorResponse(
+                            error_code="GATEWAY_UNAVAILABLE",
+                            message="Payment provider state unavailable; retry later",
+                            request_id=request_id,
+                        ),
+                        503,
+                    )
+                if provider.get("status") != normalized_status:
+                    return {"status": "ignored", "reason": "provider_state_mismatch"}, 200
+                amount_cents = provider.get("amount") or 0
+                order_id = str(provider.get("order_code") or "")
+                payment_id = provider.get("order_id") or provider.get("charge_id") or payment_id
+                metadata = provider.get("metadata") or {}
                 references = {
                     str(value)
                     for value in (
-                        data.get("id"),
-                        data.get("order", {}).get("id"),
-                        data.get("last_transaction", {}).get("id"),
+                        provider.get("order_id"),
+                        provider.get("charge_id"),
+                        provider.get("transaction_id"),
+                        *(provider.get("charge_ids") or []),
                     )
                     if value
                 }

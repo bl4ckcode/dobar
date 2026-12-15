@@ -125,7 +125,8 @@ class WebSocketService {
         cancelOnError: false,
       );
 
-      debugPrint('[WebSocket] Connected to $_wsUri');
+      // Path only: the full URI carries the auth token.
+      debugPrint('[WebSocket] Connected to $path');
     } catch (e) {
       debugPrint('[WebSocket] Connection error: $e');
       _updateState(WebSocketState.error);

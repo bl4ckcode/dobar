@@ -1,3 +1,5 @@
+import 'package:barz/core/utils/api_date_time.dart';
+
 class LiveOrderItem {
   final int? id;
   final int? orderId;
@@ -28,9 +30,7 @@ class LiveOrderItem {
       quantity: json['quantity'] ?? 1,
       unitPrice: (json['unit_price'] as num?)?.toDouble() ?? 0.0,
       totalPrice: (json['total_price'] as num?)?.toDouble() ?? 0.0,
-      createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'])
-          : null,
+      createdAt: tryParseApiDateTime(json['created_at']),
     );
   }
 
@@ -43,7 +43,7 @@ class LiveOrderItem {
       'quantity': quantity,
       'unit_price': unitPrice,
       'total_price': totalPrice,
-      'created_at': createdAt?.toIso8601String(),
+      'created_at': createdAt?.toUtc().toIso8601String(),
     };
   }
 }
@@ -151,16 +151,10 @@ class LiveOrderModel {
       orderType: json['order_type'] ?? 'dine_in',
       paymentMethod: json['payment_method'] ?? '',
       paymentStatus: json['payment_status'] ?? '',
-      createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
-      updatedAt: json['updated_at'] != null
-          ? DateTime.tryParse(json['updated_at'])
-          : null,
-      estimatedReadyTime: json['estimated_ready_time'] != null
-          ? DateTime.tryParse(json['estimated_ready_time'])
-          : null,
-      completedAt: json['completed_at'] != null
-          ? DateTime.tryParse(json['completed_at'])
-          : null,
+      createdAt: tryParseApiDateTime(json['created_at']) ?? DateTime.now(),
+      updatedAt: tryParseApiDateTime(json['updated_at']),
+      estimatedReadyTime: tryParseApiDateTime(json['estimated_ready_time']),
+      completedAt: tryParseApiDateTime(json['completed_at']),
       items:
           (json['items'] as List<dynamic>?)
               ?.map((e) => LiveOrderItem.fromJson(e))
@@ -185,10 +179,10 @@ class LiveOrderModel {
       'order_type': orderType,
       'payment_method': paymentMethod,
       'payment_status': paymentStatus,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt?.toIso8601String(),
-      'estimated_ready_time': estimatedReadyTime?.toIso8601String(),
-      'completed_at': completedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt?.toUtc().toIso8601String(),
+      'estimated_ready_time': estimatedReadyTime?.toUtc().toIso8601String(),
+      'completed_at': completedAt?.toUtc().toIso8601String(),
       'items': items.map((e) => e.toJson()).toList(),
     };
   }

@@ -1,8 +1,27 @@
 import json
 import asyncio
+import logging
 from typing import Optional, Callable, Dict, Any
-from datetime import datetime
+from datetime import datetime, timedelta
 from app.redis_client import get_redis
+
+logger = logging.getLogger(__name__)
+
+# Events older than this are acknowledged without being handled: a customer
+# should never receive a push for a status change that happened long ago
+# (e.g. after a worker outage or when the consumer group is first created).
+STALE_EVENT_AGE = timedelta(minutes=10)
+
+
+def _is_stale(fields: dict, now: Optional[datetime] = None) -> bool:
+    raw = fields.get("timestamp")
+    if not raw:
+        return False
+    try:
+        published = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    return (now or datetime.utcnow()) - published > STALE_EVENT_AGE
 
 class OrderQueue:
     STREAM_NAME = "orders:events"
@@ -66,15 +85,17 @@ class OrderQueueConsumer:
         self._handlers[event_type] = handler
     
     async def _ensure_group(self, client):
+        # "$": a new group starts at the end of the stream, so events published
+        # while no worker was running are not replayed as fresh notifications.
         try:
             await client.xgroup_create(
                 OrderQueue.STREAM_NAME,
                 OrderQueue.GROUP_NAME,
-                id="0",
+                id="$",
                 mkstream=True
             )
         except Exception:
-            pass
+            pass  # BUSYGROUP: the group already exists
     
     async def start(self):
         self._running = True
@@ -102,17 +123,21 @@ class OrderQueueConsumer:
                             data = json.loads(fields.get("data", "{}"))
                             
                             handler = self._handlers.get(event_type)
-                            if handler:
+                            if handler and not _is_stale(fields):
                                 await handler(order_id, data)
-                            
+                        except Exception:
+                            logger.exception("Order queue handler failed for %s", msg_id)
+                        # Ack even when the handler failed: notifications are
+                        # best-effort and must not be retried forever.
+                        try:
                             await client.xack(OrderQueue.STREAM_NAME, OrderQueue.GROUP_NAME, msg_id)
-                        except Exception as e:
-                            print(f"Queue consumer error: {e}")
-                            
+                        except Exception:
+                            logger.warning("Order queue ack failed for %s", msg_id)
+
             except asyncio.CancelledError:
-                break
-            except Exception as e:
-                print(f"Queue loop error: {e}")
+                raise
+            except Exception:
+                logger.warning("Order queue loop error", exc_info=True)
                 await asyncio.sleep(1)
     
     async def stop(self):
