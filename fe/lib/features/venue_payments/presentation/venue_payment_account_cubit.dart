@@ -45,6 +45,8 @@ class VenuePaymentAccountCubit extends Cubit<VenuePaymentAccountState> {
   final VenuePaymentAccountRepository _repository;
   final OpenAuthorizationUrl _open;
   final int barId;
+  // Bumped by every operation; a load that finishes after a newer one is stale.
+  int _generation = 0;
 
   VenuePaymentAccountCubit(this._repository, this._open, {required this.barId})
     : super(const VenuePaymentAccountState());
@@ -55,6 +57,7 @@ class VenuePaymentAccountCubit extends Cubit<VenuePaymentAccountState> {
   ) => e.status == 403 ? VenuePaymentIssue.forbidden : fallback;
 
   Future<void> load() async {
+    final generation = ++_generation;
     emit(
       state.copyWith(
         phase: state.account == null ? VenuePaymentPhase.loading : null,
@@ -63,11 +66,11 @@ class VenuePaymentAccountCubit extends Cubit<VenuePaymentAccountState> {
     );
     try {
       final account = await _repository.load(barId);
-      if (!isClosed) {
+      if (!isClosed && generation == _generation) {
         emit(state.copyWith(phase: VenuePaymentPhase.ready, account: account));
       }
     } on VenuePaymentAccountException catch (e) {
-      if (!isClosed) {
+      if (!isClosed && generation == _generation) {
         emit(
           state.copyWith(
             phase: state.account == null
@@ -87,7 +90,13 @@ class VenuePaymentAccountCubit extends Cubit<VenuePaymentAccountState> {
     emit(state.copyWith(busy: true, clearIssue: true));
     try {
       final url = await _repository.startConnection(barId);
-      final opened = await _open(url);
+      bool opened;
+      try {
+        opened = await _open(url);
+      } catch (_) {
+        // url_launcher reports failure as `false` or a PlatformException.
+        opened = false;
+      }
       if (isClosed) return;
       emit(
         state.copyWith(
@@ -110,6 +119,7 @@ class VenuePaymentAccountCubit extends Cubit<VenuePaymentAccountState> {
 
   Future<void> disconnect() async {
     if (state.busy) return;
+    _generation++; // Invalidate loads still in flight.
     emit(state.copyWith(busy: true, clearIssue: true));
     try {
       final account = await _repository.disconnect(barId);

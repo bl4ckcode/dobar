@@ -84,8 +84,10 @@ def _mercadopago_card(method):
             "Saved cards are not available at this venue yet",
             details={"payment_method_id": ["Enter the card details again"]},
         )
-    token = (method.get("token") or "").strip()
-    provider_method_id = (method.get("provider_method_id") or "").strip()
+    token, provider_method_id = method.get("token"), method.get("provider_method_id")
+    if not isinstance(token, str) or not isinstance(provider_method_id, str):
+        raise APIError.validation_error("A fresh Mercado Pago card token is required")
+    token, provider_method_id = token.strip(), provider_method_id.strip()
     if not token or not provider_method_id:
         raise APIError.validation_error("A fresh Mercado Pago card token is required")
     result = {"type": "card", "installments": 1, "token": token, "provider_method_id": provider_method_id}
@@ -143,7 +145,11 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             body = cached["response_body"]
             if body.get("fingerprint") != fingerprint:
                 raise APIError.conflict("Payment retry differs from the original attempt")
-            if body.get("result") and body["result"].get("http_status", 200) < 500:
+            previous = body.get("result") or {}
+            # A seller-authorization rejection happens before any charge, so it is
+            # not replayed: the owner may have reconnected since.
+            if previous and previous.get("http_status", 200) < 500 \
+                    and previous.get("error_code") not in venue_accounts.SELLER_ERRORS:
                 raise_payment_error(body["result"])
                 result = dict(body["result"])
                 if order["payment_status"] == "paid":
@@ -192,7 +198,8 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
                 **({"seller_credential": seller_credential} if seller_credential else {}),
             )
             if account is not None and result.get("error_code") in venue_accounts.SELLER_ERRORS:
-                await venue_accounts.mark_needs_reconnection(db, order["bar_id"], result["error_code"])
+                await venue_accounts.mark_needs_reconnection(
+                    db, order["bar_id"], result["error_code"], seller_credential)
     except httpx.TimeoutException:
         raise APIError(status_code=504, error_code=ErrorCode.NETWORK_TIMEOUT,
                        message="Payment outcome is unknown; retry this payment attempt")

@@ -1591,6 +1591,14 @@
   "@vp_resultError": {
     "description": "Venue Mercado Pago connection (spec M01)"
   },
+  "vp_resultPaymentsPending": "This venue still has payments waiting to settle on the previous Mercado Pago account. Try again once they are paid.",
+  "@vp_resultPaymentsPending": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "vp_resultChanged": "The connection changed while you were authorizing. Start the connection again.",
+  "@vp_resultChanged": {
+    "description": "Venue Mercado Pago connection (spec M01)"
+  },
   "vp_resultDenied": "The connection was cancelled on Mercado Pago.",
   "@vp_resultDenied": {
     "description": "Venue Mercado Pago connection (spec M01)"

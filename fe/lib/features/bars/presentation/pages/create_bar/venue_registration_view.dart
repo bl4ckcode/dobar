@@ -41,7 +41,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
   final _search = TextEditingController();
   List<PlacePrediction> _results = [];
   bool _searching = false, _searched = false, _lookupFailed = false;
-  bool _entering = false, _accessFailed = false;
+  bool _entering = false, _accessFailed = false, _accessReady = false;
   bool _allowPop = false;
   int _locationRevision = 0;
   int _lookupRevision = 0;
@@ -831,21 +831,28 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
     );
   }
 
-  Future<void> _enter() async {
+  /// Refreshes access to the new venue. With [navigate] false (right after
+  /// creation) the owner stays on this screen to connect Mercado Pago and
+  /// continues with the button.
+  Future<void> _enter({bool navigate = true}) async {
     if (_entering || cubit.state.draft?.barId == null) return;
-    setState(() {
-      _entering = true;
-      _accessFailed = false;
-    });
-    final ok = await getItInjector<SessionBloc>().refreshAndSelectVenue(
-      cubit.state.draft!.barId!,
-    );
-    if (!mounted) return;
-    setState(() {
-      _entering = false;
-      _accessFailed = !ok;
-    });
-    if (ok) {
+    var ok = _accessReady;
+    if (!ok) {
+      setState(() {
+        _entering = true;
+        _accessFailed = false;
+      });
+      ok = await getItInjector<SessionBloc>().refreshAndSelectVenue(
+        cubit.state.draft!.barId!,
+      );
+      if (!mounted) return;
+      setState(() {
+        _entering = false;
+        _accessFailed = !ok;
+        _accessReady = ok;
+      });
+    }
+    if (ok && navigate) {
       setState(() => _allowPop = true);
       if (p['menu_import_intent'] == true) {
         AppRoute.businessMenuReader.go(
@@ -1151,7 +1158,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
             previous.phase != VenuePhase.created &&
             current.phase == VenuePhase.created,
         listener: (_, state) {
-          _enter();
+          _enter(navigate: false);
         },
         builder: (context, state) {
           final editing = state.phase == VenuePhase.editing;

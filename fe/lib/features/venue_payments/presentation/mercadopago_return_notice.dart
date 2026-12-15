@@ -35,9 +35,12 @@ class _MercadoPagoReturnNoticeState extends State<MercadoPagoReturnNotice> {
       final connected = widget.result == 'connected';
       final message = connected
           ? t.vp_resultConnected
-          : widget.reason == 'denied'
-          ? t.vp_resultDenied
-          : t.vp_resultError;
+          : switch (widget.reason) {
+              'denied' => t.vp_resultDenied,
+              'payments_pending' => t.vp_resultPaymentsPending,
+              'connection_changed' => t.vp_resultChanged,
+              _ => t.vp_resultError,
+            };
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(message),

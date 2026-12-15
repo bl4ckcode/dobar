@@ -60,7 +60,15 @@ class VenuePaymentAccount {
 /// status when there was a response (403: not allowed, 503: unavailable).
 class VenuePaymentAccountException implements Exception {
   final int? status;
-  const VenuePaymentAccountException(this.status);
+
+  /// Canonical backend `error_code` and localized `message`, when the response had a body.
+  final String? errorCode;
+  final String? message;
+  const VenuePaymentAccountException(
+    this.status, {
+    this.errorCode,
+    this.message,
+  });
 }
 
 abstract class VenuePaymentAccountRepository {

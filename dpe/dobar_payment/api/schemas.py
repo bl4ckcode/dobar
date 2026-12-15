@@ -188,6 +188,8 @@ class DpeBackendWebhookPayload(BaseModel):
     currency: Optional[str] = None
     gateway: Optional[str] = None
     created_at: Optional[datetime] = None
+    dispute_id: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class TrialSetupRequestAPI(BaseModel):

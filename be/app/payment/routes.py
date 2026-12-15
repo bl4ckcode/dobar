@@ -264,11 +264,11 @@ async def create_refund_v2(
     dpe = get_dpe_client()
     try:
         # Mercado Pago refunds run in the venue's account and need its credential.
-        seller_credential = None
-        if venue_accounts.mercadopago_purchases_enabled():
-            seller_credential = await venue_accounts.optional_seller_credential(
-                database, dpe, order["bar_id"]
-            )
+        # Independent of the purchases flag: a payment already taken at Mercado
+        # Pago must stay refundable. DPE ignores the credential for other gateways.
+        seller_credential = await venue_accounts.optional_seller_credential(
+            database, dpe, order["bar_id"]
+        )
         result = await dpe.refund(
             payment_id=request.payment_id,
             amount=request.amount,
@@ -287,6 +287,13 @@ async def create_refund_v2(
 
     if result.get("status") == "error":
         http_status = result.get("http_status") or 500
+        if seller_credential and result.get("error_code") in venue_accounts.SELLER_ERRORS:
+            # Scoped to the credential used, so a stale refusal cannot disable a newer connection.
+            try:
+                await venue_accounts.mark_needs_reconnection(
+                    database, order["bar_id"], result["error_code"], seller_credential)
+            except Exception:
+                logger.exception("Could not flag venue account after refund rejection")
         # Only a first attempt rejected with a 4xx is known not to have moved
         # money. A 5xx, or an error on a retry (the original attempt may have
         # gone through), leaves it pending for reconciliation.

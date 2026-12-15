@@ -1282,6 +1282,8 @@
   "vp_cancel": "Cancelar",
   "vp_resultConnected": "Mercado Pago conectado.",
   "vp_resultError": "No pudimos conectar Mercado Pago. Inténtalo de nuevo.",
+  "vp_resultPaymentsPending": "El local aún tiene pagos pendientes en la cuenta anterior de Mercado Pago. Inténtalo de nuevo cuando se completen.",
+  "vp_resultChanged": "La conexión cambió mientras la autorizabas. Inicia la conexión de nuevo.",
   "vp_resultDenied": "La conexión se canceló en Mercado Pago.",
   "vp_afterCreate": "Los pagos en la app van directo a la cuenta de Mercado Pago del local. La conectarás justo después de crear el local.",
   "vp_settingsSection": "Cobros"

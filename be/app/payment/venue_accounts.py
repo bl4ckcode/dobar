@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 PROVIDER = "mercadopago"
 STATE_TTL = timedelta(minutes=10)
+# A Pix charge can wait this long for its payment; until then the venue's
+# credential is kept so the approval notification can still be read.
+PENDING_PAYMENT_WINDOW = timedelta(days=2)
 CONNECTED = "connected"
 NEEDS_RECONNECTION = "needs_reconnection"
 DISCONNECTED = "disconnected"
@@ -168,16 +171,37 @@ async def complete_mercadopago_connection(db, dpe, state: str, code: str) -> int
     bar_id = row["bar_id"]
     if not await is_active_owner(db, row["user_id"], bar_id):
         raise VenueConnectionError("not_owner", bar_id)
+    existing = await get_account(db, bar_id)
+    if existing:
+        # The venue's connection changed after this Connect click (a disconnect
+        # or another connect finished first): this callback is stale.
+        changed_at = existing["connected_at"]
+        if existing["status"] == DISCONNECTED and existing["updated_at"]:
+            changed_at = max(filter(None, [changed_at, existing["updated_at"]]))
+        if changed_at and changed_at > row["created_at"]:
+            raise VenueConnectionError("connection_changed", bar_id)
     result = await dpe.mercadopago_exchange(code, row["code_verifier"])
     if result.get("status") == "error" or not result.get("seller_credential"):
         logger.warning("Mercado Pago code exchange failed for bar %s (%s)", bar_id, result.get("error_code"))
         raise VenueConnectionError("authorization_failed", bar_id)
+    new_seller = str(result.get("seller_user_id") or "")
+    if (existing and existing["sealed_credential"] and existing["seller_user_id"]
+            and new_seller and new_seller != existing["seller_user_id"]
+            and await has_pending_payments(db, bar_id)):
+        # Replacing the credential would orphan payments still waiting at the old seller.
+        raise VenueConnectionError("payments_pending", bar_id)
     await _store_credential(db, bar_id, result, connected_by=row["user_id"])
     logger.info("Bar %s connected Mercado Pago seller %s", bar_id, result.get("seller_user_id"))
     return bar_id
 
 
-async def _store_credential(db, bar_id: int, result: dict, connected_by: Optional[int] = None) -> None:
+async def _store_credential(
+    db, bar_id: int, result: dict, connected_by: Optional[int] = None,
+    replacing: Optional[str] = None,
+) -> bool:
+    """Persist a credential. With ``replacing`` (a refresh), only the credential
+    that was refreshed may be replaced, so a refresh that finishes after a
+    disconnect or reconnect cannot restore or overwrite the newer state."""
     now = _now()
     values = {
         "status": CONNECTED,
@@ -196,26 +220,72 @@ async def _store_credential(db, bar_id: int, result: dict, connected_by: Optiona
         values["live_mode"] = bool(result["live_mode"])
     if connected_by is not None:
         values.update(connected_by_user_id=connected_by, connected_at=now)
+    if replacing is not None:
+        updated = await db.fetch_val(_table().update().where(
+            VenuePaymentAccount.bar_id == bar_id, VenuePaymentAccount.provider == PROVIDER,
+            VenuePaymentAccount.status == CONNECTED, VenuePaymentAccount.sealed_credential == replacing,
+        ).values(**values).returning(_table().c.id))
+        return updated is not None
     existing = await get_account(db, bar_id)
     if existing:
         await db.execute(_table().update().where(_table().c.id == existing["id"]).values(**values))
     else:
         await db.execute(_table().insert().values(bar_id=bar_id, provider=PROVIDER, **values))
+    return True
+
+
+async def has_pending_payments(db, bar_id: int) -> bool:
+    """Payments taken for this venue that may still be settled by a notification."""
+    from app.bars_and_restaurants.models.relational_models import Order
+
+    row = await db.fetch_one(Order.__table__.select().where(
+        Order.bar_id == bar_id, Order.payment_status == "pending",
+        Order.payment_id.isnot(None),
+        Order.updated_at > _now() - PENDING_PAYMENT_WINDOW,
+    ).limit(1))
+    return row is not None
 
 
 async def disconnect(db, bar_id: int) -> None:
-    """Stop using the venue's account. Revoking the app on Mercado Pago is the owner's step."""
+    """Stop new purchases at once. Revoking the app on Mercado Pago is the owner's step.
+
+    The credential is dropped now only if nothing is waiting to settle; otherwise
+    it stays (usable only to read existing payments) until the purge below."""
+    values = dict(status=DISCONNECTED, can_refresh=False, refresh_after=None, updated_at=_now())
+    if not await has_pending_payments(db, bar_id):
+        values["sealed_credential"] = None
     await db.execute(_table().update().where(
         VenuePaymentAccount.bar_id == bar_id, VenuePaymentAccount.provider == PROVIDER
-    ).values(status=DISCONNECTED, sealed_credential=None, can_refresh=False,
-             refresh_after=None, updated_at=_now()))
+    ).values(**values))
 
 
-async def mark_needs_reconnection(db, bar_id: int, error_code: str) -> None:
-    await db.execute(_table().update().where(
+async def purge_settled_credentials(db) -> int:
+    """Drop credentials kept after a disconnect once no payment is waiting."""
+    rows = await db.fetch_all(_table().select().where(
+        VenuePaymentAccount.provider == PROVIDER,
+        VenuePaymentAccount.status == DISCONNECTED,
+        VenuePaymentAccount.sealed_credential.isnot(None),
+    ))
+    purged = 0
+    for account in rows:
+        if not await has_pending_payments(db, account["bar_id"]):
+            await db.execute(_table().update().where(_table().c.id == account["id"]).values(
+                sealed_credential=None, updated_at=_now()))
+            purged += 1
+    return purged
+
+
+async def mark_needs_reconnection(db, bar_id: int, error_code: str, credential: Optional[str] = None) -> None:
+    """Flag the account. ``credential`` is the one that failed: a failure for an
+    older credential must not disable a newer connection."""
+    conditions = [
         VenuePaymentAccount.bar_id == bar_id, VenuePaymentAccount.provider == PROVIDER,
         VenuePaymentAccount.status == CONNECTED,
-    ).values(status=NEEDS_RECONNECTION, last_error_code=error_code[:40], updated_at=_now()))
+    ]
+    if credential is not None:
+        conditions.append(VenuePaymentAccount.sealed_credential == credential)
+    await db.execute(_table().update().where(*conditions).values(
+        status=NEEDS_RECONNECTION, last_error_code=error_code[:40], updated_at=_now()))
     logger.warning("Bar %s Mercado Pago account needs reconnection (%s)", bar_id, error_code)
 
 
@@ -227,8 +297,13 @@ async def _refresh(db, dpe, account) -> Optional[str]:
     used = account["sealed_credential"]
     result = await dpe.mercadopago_refresh(used)
     if result.get("status") != "error" and result.get("seller_credential"):
-        await _store_credential(db, account["bar_id"], result)
-        return result["seller_credential"]
+        if await _store_credential(db, account["bar_id"], result, replacing=used):
+            return result["seller_credential"]
+        # Superseded (disconnect, reconnect or a concurrent refresh) while in flight.
+        current = await get_account(db, account["bar_id"])
+        if current and current["status"] == CONNECTED:
+            return current["sealed_credential"]
+        return None
     code = result.get("error_code") or "UNKNOWN"
     if code in SELLER_ERRORS:
         # Refresh tokens rotate: a concurrent refresh may already have replaced
@@ -236,7 +311,7 @@ async def _refresh(db, dpe, account) -> Optional[str]:
         current = await get_account(db, account["bar_id"])
         if current and current["status"] == CONNECTED and current["sealed_credential"] not in (None, used):
             return current["sealed_credential"]
-        await mark_needs_reconnection(db, account["bar_id"], code)
+        await mark_needs_reconnection(db, account["bar_id"], code, used)
         return None
     logger.warning("Mercado Pago refresh for bar %s deferred (%s)", account["bar_id"], code)
     expires_at = account["expires_at"]
@@ -249,14 +324,21 @@ async def usable_credential(db, dpe, account) -> Optional[str]:
         return await _refresh(db, dpe, account)
     expires_at = account["expires_at"]
     if expires_at is not None and expires_at <= _now():
-        await mark_needs_reconnection(db, account["bar_id"], "EXPIRED")
+        await mark_needs_reconnection(db, account["bar_id"], "EXPIRED", account["sealed_credential"])
         return None
     return account["sealed_credential"]
 
 
-async def ensure_venue_can_take_payments(db, bar_id: int) -> None:
-    """Cheap pre-checkout check (no provider call)."""
-    if mercadopago_purchases_enabled() and await connected_account(db, bar_id) is None:
+async def ensure_venue_can_take_payments(db, bar_id: int, dpe=None) -> None:
+    """Pre-checkout check. With ``dpe`` it also resolves credential usability
+    (refreshing a due one), so an expired credential fails before any order is
+    created instead of after the cart is cleared."""
+    if not mercadopago_purchases_enabled():
+        return
+    account = await connected_account(db, bar_id)
+    if account is None:
+        raise venue_payments_unavailable()
+    if dpe is not None and not await usable_credential(db, dpe, account):
         raise venue_payments_unavailable()
 
 
@@ -272,7 +354,8 @@ async def credential_for_seller(db, seller_user_id: str) -> Optional[str]:
     row = await db.fetch_one(_table().select().where(
         VenuePaymentAccount.provider == PROVIDER,
         VenuePaymentAccount.seller_user_id == str(seller_user_id),
-        VenuePaymentAccount.status == CONNECTED,
+        # A disconnected venue keeps read access for payments already taken.
+        VenuePaymentAccount.status.in_([CONNECTED, DISCONNECTED]),
         VenuePaymentAccount.sealed_credential.isnot(None),
     ).order_by(VenuePaymentAccount.updated_at.desc()))
     return row["sealed_credential"] if row else None
@@ -300,6 +383,7 @@ async def venue_account_refresh_worker(interval_seconds: int = 3600):
 
     while True:
         try:
+            await purge_settled_credentials(database)
             if mercadopago_purchases_enabled():
                 await refresh_due_accounts(database, get_dpe_client())
         except asyncio.CancelledError:

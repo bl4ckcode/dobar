@@ -102,6 +102,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
   CheckoutPaymentConfig _paymentConfig = CheckoutPaymentConfig.pagarme;
   int? _paymentConfigBarId;
 
+  /// True when the last config request failed: the venue's provider is then
+  /// unknown, so card payments wait for a successful retry.
+  bool _paymentConfigFailed = false;
+
   /// One-use Mercado Pago token for the card typed in this checkout. Never
   /// saved: Mercado Pago needs the CVV again for every payment.
   MercadoPagoCardToken? _mpCard;
@@ -146,6 +150,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (!mounted) return;
       setState(() {
         _paymentConfig = config;
+        _paymentConfigFailed = false;
         if (config.isMercadoPago && _selectedCardId != null) {
           final id = _selectedCardId!;
           // Saved Pagar.me cards can't be charged by a Mercado Pago venue.
@@ -153,8 +158,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
         }
       });
     } catch (_) {
-      // Keep today's flow; the backend still refuses a card it can't charge.
+      // Provider unknown: block card submission until a retry succeeds.
       _paymentConfigBarId = null;
+      if (mounted) setState(() => _paymentConfigFailed = true);
     }
   }
 
@@ -644,6 +650,19 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
     if (!userState.user!.hasCompletedRegistration) {
       _openCompleteRegistration(userState.user!);
+      return;
+    }
+
+    if (_paymentConfigFailed && _selectedCardId != '__pix__') {
+      // Retry on every tap; the card flow depends on which provider the venue uses.
+      _loadPaymentConfig();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.payment_venue_unavailable,
+          ),
+        ),
+      );
       return;
     }
 

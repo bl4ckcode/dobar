@@ -328,6 +328,31 @@ async def test_provider_rejecting_credential_marks_reconnection(dpe, order, mp_e
     assert (await account(order["bar_id"]))["status"] == "needs_reconnection"
 
 
+async def test_stale_failure_cannot_disable_a_newer_credential(dpe, order, mp_enabled):
+    await connect_directly(order["bar_id"])
+    await venue_accounts.mark_needs_reconnection(test_database, order["bar_id"], "SELLER_UNAUTHORIZED", "older-credential")
+    assert (await account(order["bar_id"]))["status"] == "connected"
+    await venue_accounts.mark_needs_reconnection(test_database, order["bar_id"], "SELLER_UNAUTHORIZED", "sealed-1")
+    assert (await account(order["bar_id"]))["status"] == "needs_reconnection"
+
+
+async def test_expired_credential_fails_before_checkout_commits(dpe, order, mp_enabled):
+    await connect_directly(order["bar_id"])
+    await test_database.execute(VenuePaymentAccount.__table__.update().values(
+        expires_at=datetime.utcnow() - timedelta(minutes=1), can_refresh=False))
+    with pytest.raises(APIError) as error:
+        await venue_accounts.ensure_venue_can_take_payments(test_database, order["bar_id"], dpe)
+    assert error.value.error_code == ErrorCode.VENUE_PAYMENTS_UNAVAILABLE
+
+
+async def test_non_string_card_fields_are_a_validation_error(dpe, order, mp_enabled):
+    await connect_directly(order["bar_id"])
+    with pytest.raises(APIError) as error:
+        await charge_order(test_database, dpe, order["user_id"], order["id"],
+                           {"type": "card", "token": "tok", "provider_method_id": 25})
+    assert error.value.status_code == 422 or error.value.error_code == ErrorCode.VALIDATION_ERROR
+
+
 async def test_mercadopago_card_requires_fresh_token_and_method(dpe, order, mp_enabled):
     await connect_directly(order["bar_id"])
     with pytest.raises(APIError):
@@ -381,3 +406,50 @@ async def test_due_refresh_worker_pass(dpe, venue, mp_enabled):
     await connect_directly(venue["bar_id"], refresh_after=datetime.utcnow() - timedelta(minutes=1))
     assert await venue_accounts.refresh_due_accounts(test_database, dpe) == 1
     assert (await account(venue["bar_id"]))["sealed_credential"] == "sealed-2"
+
+
+# ------------------------------------------------- disconnect with payments in flight
+
+
+async def _pending_payment(order):
+    await test_database.execute(Order.__table__.update().where(Order.id == order["id"]).values(
+        payment_id="pay_mp", payment_status="pending", updated_at=datetime.utcnow()))
+
+
+async def test_disconnect_keeps_read_access_while_a_payment_is_pending(client, dpe, venue, order):
+    await connect_directly(venue["bar_id"])
+    await _pending_payment(order)
+    await venue_accounts.disconnect(test_database, venue["bar_id"])
+
+    row = await account(venue["bar_id"])
+    assert row["status"] == "disconnected"
+    assert await venue_accounts.connected_account(test_database, venue["bar_id"]) is None  # no new purchases
+    assert await venue_accounts.credential_for_seller(test_database, "998877") == "sealed-1"
+
+    # Once nothing is pending, the purge drops the credential.
+    assert await venue_accounts.purge_settled_credentials(test_database) == 0
+    await test_database.execute(Order.__table__.update().where(Order.id == order["id"]).values(payment_status="paid"))
+    assert await venue_accounts.purge_settled_credentials(test_database) == 1
+    assert (await account(venue["bar_id"]))["sealed_credential"] is None
+    assert await venue_accounts.credential_for_seller(test_database, "998877") is None
+
+
+async def test_switching_seller_is_refused_while_a_payment_is_pending(client, dpe, venue, order):
+    await connect_directly(venue["bar_id"])
+    await _pending_payment(order)
+    dpe.exchange_result = {**dpe.exchange_result, "seller_user_id": "555", "seller_credential": "sealed-b"}
+    state = await connect(client, venue)
+    response = await client.get(
+        "/payments/mercadopago/callback", params={"code": "c", "state": state})
+    assert response.status_code == 400 and response.json()["reason"] == "payments_pending"
+    assert (await account(venue["bar_id"]))["sealed_credential"] == "sealed-1"
+
+
+async def test_callback_after_a_later_disconnect_is_rejected(client, dpe, venue):
+    await connect_directly(venue["bar_id"])
+    state = await connect(client, venue)
+    await venue_accounts.disconnect(test_database, venue["bar_id"])
+    response = await client.get(
+        "/payments/mercadopago/callback", params={"code": "c", "state": state})
+    assert response.status_code == 400 and response.json()["reason"] == "connection_changed"
+    assert (await account(venue["bar_id"]))["status"] == "disconnected"

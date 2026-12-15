@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import logging
@@ -933,6 +934,11 @@ class WebhookRoutes:
 
 
 _MP_FINAL_STATUSES = {"succeeded", "failed", "refunded", "disputed"}
+_MP_PAYMENT_LOCKS: dict = {}
+
+
+def _mp_payment_lock(payment_ref: str) -> "asyncio.Lock":
+    return _MP_PAYMENT_LOCKS.setdefault(payment_ref, asyncio.Lock())
 
 
 def _backend_target() -> tuple[str, str]:
@@ -1089,75 +1095,89 @@ class MercadoPagoRoutes:
             )
         credential = lookup.json().get("seller_credential")
 
-        # The body only says which payment changed; its state comes from Mercado Pago.
-        provider = await gateway.get_charge(data_id, seller_credential=credential)
-        if provider.get("status") == "error":
-            if provider.get("error_code") == "NOT_FOUND":
-                return {"status": "ignored", "reason": "payment_not_found"}, 200
-            return (
-                ErrorResponse(
-                    error_code="GATEWAY_UNAVAILABLE",
-                    message="Payment provider state unavailable; retry later",
-                    request_id=request_id,
-                ),
-                503,
-            )
-        status = provider.get("status")
-        if status not in _MP_FINAL_STATUSES:
-            return {"status": "ignored", "reason": f"not_final: {status}"}, 200
+        # One notification per payment at a time: provider read, forward and local
+        # write are one unit, so an older observation cannot overwrite a newer one.
+        async with _mp_payment_lock(data_id):
+                # The body only says which payment changed; its state comes from Mercado Pago.
+                provider = await gateway.get_charge(data_id, seller_credential=credential)
+                if provider.get("status") == "error":
+                    if provider.get("error_code") == "NOT_FOUND":
+                        return {"status": "ignored", "reason": "payment_not_found"}, 200
+                    return (
+                        ErrorResponse(
+                            error_code="GATEWAY_UNAVAILABLE",
+                            message="Payment provider state unavailable; retry later",
+                            request_id=request_id,
+                        ),
+                        503,
+                    )
+                status = provider.get("status")
+                if status not in _MP_FINAL_STATUSES:
+                    return {"status": "ignored", "reason": f"not_final: {status}"}, 200
 
-        metadata = provider.get("metadata") or {}
-        amount_cents = provider.get("amount") or 0
-        payment_id = str(metadata.get("dpe_payment_id") or "")
-        order_id = str(metadata.get("order_id") or provider.get("order_code") or "")
-        stored = payment_store.find_gateway_payment("mercadopago", {data_id})
-        if stored:
-            payment_id, order_id = stored["payment_id"], stored["order_id"]
-            if amount_cents and amount_cents != stored.get(
-                "effective_amount_cents", stored["amount_cents"]
-            ):
-                return (
-                    ErrorResponse(
-                        error_code="VALIDATION_ERROR",
-                        message="Webhook amount does not match payment",
-                        request_id=request_id,
-                    ),
-                    422,
-                )
-            if stored["status"] == "succeeded" and status == "failed":
-                return {"status": "ignored", "reason": "stale_payment_failure"}, 200
-        if not payment_id:
-            return {"status": "ignored", "reason": "unknown_payment"}, 200
+                metadata = provider.get("metadata") or {}
+                amount_cents = provider.get("amount") or 0
+                payment_id = str(metadata.get("dpe_payment_id") or "")
+                order_id = str(metadata.get("order_id") or provider.get("order_code") or "")
+                stored = payment_store.find_gateway_payment("mercadopago", {data_id})
+                if stored:
+                    payment_id, order_id = stored["payment_id"], stored["order_id"]
+                    if amount_cents and amount_cents != stored.get(
+                        "effective_amount_cents", stored["amount_cents"]
+                    ):
+                        return (
+                            ErrorResponse(
+                                error_code="VALIDATION_ERROR",
+                                message="Webhook amount does not match payment",
+                                request_id=request_id,
+                            ),
+                            422,
+                        )
+                    if stored["status"] == "succeeded" and status == "failed":
+                        return {"status": "ignored", "reason": "stale_payment_failure"}, 200
+                if not payment_id:
+                    return {"status": "ignored", "reason": "unknown_payment"}, 200
 
-        out = DpeBackendWebhookPayload(
-            event=f"payment.{status}",
-            payment_id=payment_id,
-            order_id=order_id,
-            status=status,
-            amount_cents=amount_cents,
-            currency="BRL",
-            gateway="mercadopago",
-            created_at=datetime.now(timezone.utc),
-        )
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                forwarded = await client.post(
-                    f"{backend_url}/payments/webhook",
-                    json=out.model_dump(mode="json"),
-                    headers=auth_headers,
+                event_fields = {}
+                if status == "disputed":
+                    # The backend records disputes only for ``dispute.*`` events
+                    # and needs the venue in metadata.
+                    bar_id = (stored or {}).get("bar_id") or metadata.get("bar_id")
+                    event_fields = {
+                        "event": "dispute.opened",
+                        "dispute_id": data_id,
+                        "metadata": {"bar_id": str(bar_id or ""), "order_id": order_id,
+                                     "reason": "mercadopago_dispute"},
+                    }
+                out = DpeBackendWebhookPayload(
+                    **{"event": f"payment.{status}", **event_fields},
+                    payment_id=payment_id,
+                    order_id=order_id,
+                    status=status,
+                    amount_cents=amount_cents,
+                    currency="BRL",
+                    gateway="mercadopago",
+                    created_at=datetime.now(timezone.utc),
                 )
-                forwarded.raise_for_status()
-        except httpx.HTTPError:
-            logger.warning("[%s] Backend did not accept Mercado Pago event", request_id)
-            return (
-                ErrorResponse(
-                    error_code="GATEWAY_UNAVAILABLE",
-                    message="Backend unavailable; retry later",
-                    request_id=request_id,
-                ),
-                503,
-            )
-        if stored:
-            payment_store.update_payment(payment_id, {"status": status})
-        logger.info("[%s] Forwarded Mercado Pago payment %s (%s)", request_id, data_id, status)
-        return {"status": "processed"}, 200
+                try:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        forwarded = await client.post(
+                            f"{backend_url}/payments/webhook",
+                            json=out.model_dump(mode="json"),
+                            headers=auth_headers,
+                        )
+                        forwarded.raise_for_status()
+                except httpx.HTTPError:
+                    logger.warning("[%s] Backend did not accept Mercado Pago event", request_id)
+                    return (
+                        ErrorResponse(
+                            error_code="GATEWAY_UNAVAILABLE",
+                            message="Backend unavailable; retry later",
+                            request_id=request_id,
+                        ),
+                        503,
+                    )
+                if stored:
+                    payment_store.update_payment(payment_id, {"status": status})
+                logger.info("[%s] Forwarded Mercado Pago payment %s (%s)", request_id, data_id, status)
+                return {"status": "processed"}, 200

@@ -189,7 +189,13 @@ class DPEClient:
     
     async def _mercadopago(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         client = await self._get_client()
-        response = await client.post(f"/mercadopago/oauth/{path}", json=body, headers=self._headers())
+        try:
+            response = await client.post(f"/mercadopago/oauth/{path}", json=body, headers=self._headers())
+        except httpx.HTTPError as exc:
+            # Callers treat an error dict as a controlled failure; a transport
+            # error must not surface as a 500 mid-OAuth-callback.
+            return {"status": "error", "error_code": "SERVER_UNAVAILABLE",
+                    "message": f"Payment engine unreachable ({type(exc).__name__})", "http_status": 503}
         try:
             data = response.json()
         except ValueError:

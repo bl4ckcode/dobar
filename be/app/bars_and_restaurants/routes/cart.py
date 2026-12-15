@@ -368,7 +368,7 @@ async def checkout(
             await resolve_payment_method(database, current_user.id, method)
             # Before the order exists: a venue that cannot take in-app payments
             # must not leave an unpayable order behind.
-            await ensure_venue_can_take_payments(database, bar_id)
+            await ensure_venue_can_take_payments(database, bar_id, get_dpe_client())
         checkin = await require_active_checkin(current_user.id, bar_id, checkout_request.location_identifier)
         for item in cart_items:
             menu_item = await database.fetch_one(MenuItem.__table__.select().select_from(

@@ -56,6 +56,9 @@ class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
   late bool _isExpanded;
   bool _showAddCard = false;
 
+  /// New value for every completed card entry, so the next one starts at step one.
+  int _addCardSession = 0;
+
   @override
   void initState() {
     super.initState();
@@ -72,7 +75,12 @@ class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
 
   Future<void> _startAddCard() async {
     if (widget.beforeAddCard != null && !await widget.beforeAddCard!()) return;
-    if (mounted) setState(() => _showAddCard = true);
+    if (mounted) {
+      setState(() {
+        _addCardSession++;
+        _showAddCard = true;
+      });
+    }
   }
 
   void _handleAddCardComplete(Map<String, String> cardData) {
@@ -202,6 +210,7 @@ class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
                         )
                       : AnimatedCrossFade(
                           firstChild: AddNewCardWorkflow(
+                            key: ValueKey(_addCardSession),
                             isDark: widget.isDark,
                             onClose: () => setState(() => _showAddCard = false),
                             onComplete: _handleAddCardComplete,
