@@ -13,6 +13,7 @@ import json
 
 from app.payment.models import IdempotencyKey
 from app.payment.order_payments import customer_for_payment, resolve_payment_method, charge_order, operation_key, settle_order_rewards
+from app.payment.venue_accounts import ensure_venue_can_take_payments
 from app.bars_and_restaurants.services.checkin import require_active_checkin
 
 from app.auth.rbac_middleware import get_current_user, AuthUser
@@ -365,6 +366,9 @@ async def checkout(
         await customer_for_payment(database, current_user.id)
         if not checkout_request.defer_payment:
             await resolve_payment_method(database, current_user.id, method)
+            # Before the order exists: a venue that cannot take in-app payments
+            # must not leave an unpayable order behind.
+            await ensure_venue_can_take_payments(database, bar_id, get_dpe_client())
         checkin = await require_active_checkin(current_user.id, bar_id, checkout_request.location_identifier)
         for item in cart_items:
             menu_item = await database.fetch_one(MenuItem.__table__.select().select_from(

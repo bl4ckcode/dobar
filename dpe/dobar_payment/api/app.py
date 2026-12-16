@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Callable
+from typing import Any, Callable, Dict
 
 from .dependencies import gateway_registry
 from .middleware import (
@@ -12,7 +12,7 @@ from .middleware import (
     get_request_id,
     verify_service_auth,
 )
-from .routes import HealthRoutes, PaymentRoutes, PixRoutes, SubscriptionRoutes
+from .routes import HealthRoutes, MercadoPagoRoutes, PaymentRoutes, PixRoutes, SubscriptionRoutes
 from .schemas import (
     CaptureRequestAPI,
     CaptureResponseAPI,
@@ -20,6 +20,11 @@ from .schemas import (
     ChargeResponseAPI,
     ErrorResponse,
     HealthResponse,
+    MercadoPagoAuthorizeRequest,
+    MercadoPagoAuthorizeResponse,
+    MercadoPagoCredentialResponse,
+    MercadoPagoExchangeRequest,
+    MercadoPagoRefreshRequest,
     PaymentStatusResponse,
     PixGenerateRequest,
     PixGenerateResponse,
@@ -35,7 +40,7 @@ logger = logging.getLogger("dobar.payment.api")
 
 
 def _load_gateways_from_env() -> dict:
-    gateways = {}
+    gateways: Dict[str, Any] = {}
     
     pagarme_key = (
         os.getenv("PAGARME_USERNAME")
@@ -86,6 +91,32 @@ def _load_gateways_from_env() -> dict:
         except Exception as e:
             logger.warning(f"Failed to load PayPal gateway: {e}")
     
+    if os.getenv("MP_CLIENT_ID") and os.getenv("MP_CLIENT_SECRET"):
+        try:
+            from dobar_payment.gateways.mercadopago import MercadoPagoGateway
+            config = {
+                key: os.getenv(key)
+                for key in (
+                    "MP_CLIENT_ID",
+                    "MP_CLIENT_SECRET",
+                    "MP_REDIRECT_URI",
+                    "MP_CREDENTIAL_KEYS",
+                    "MP_WEBHOOK_SECRET",
+                    "MP_NOTIFICATION_URL",
+                    "MP_APPLICATION_FEE_BPS",
+                )
+            }
+            mp_gateway = MercadoPagoGateway(config)
+            if mp_gateway.is_configured:
+                gateways["mercadopago"] = mp_gateway
+                logger.info("Mercado Pago gateway loaded from environment")
+            else:
+                logger.warning(
+                    "Mercado Pago gateway incomplete: check MP_REDIRECT_URI and MP_CREDENTIAL_KEYS"
+                )
+        except Exception as e:
+            logger.warning(f"Failed to load Mercado Pago gateway: {e}")
+
     return gateways
 
 
@@ -232,12 +263,35 @@ def create_app(
         payload = await request.body()
         headers = dict(request.headers)
         
-        response, status_code = await WebhookRoutes.process_gateway_webhook(gateway, payload, headers)
+        response, status_code = await WebhookRoutes.process_gateway_webhook(
+            gateway, payload, headers, dict(request.query_params)
+        )
         if status_code != 200:
             if isinstance(response, ErrorResponse):
                 raise HTTPException(status_code=status_code, detail=response.model_dump())
             else:
                 raise HTTPException(status_code=status_code, detail=response)
+        return response
+
+    @app.post("/mercadopago/oauth/authorize-url", response_model=MercadoPagoAuthorizeResponse)
+    async def mercadopago_authorize_url(request: MercadoPagoAuthorizeRequest):
+        response, status_code = await MercadoPagoRoutes.authorization_url(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/oauth/exchange", response_model=MercadoPagoCredentialResponse)
+    async def mercadopago_exchange(request: MercadoPagoExchangeRequest):
+        response, status_code = await MercadoPagoRoutes.exchange(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/oauth/refresh", response_model=MercadoPagoCredentialResponse)
+    async def mercadopago_refresh(request: MercadoPagoRefreshRequest):
+        response, status_code = await MercadoPagoRoutes.refresh(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
         return response
 
     @app.post(

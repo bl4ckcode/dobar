@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:barz/core/design/tokens/colors.dart';
 
 import '../../domain/models/checkout_models.dart';
+import '../../domain/services/card_tokenizer.dart';
 import 'add_new_card_workflow.dart';
 import 'saved_cards_list.dart';
 import 'payment_options_grid.dart';
@@ -22,6 +23,13 @@ class PaymentMethodsCard extends StatefulWidget {
   final bool isLoadingCards;
   final Future<bool> Function()? beforeAddCard;
 
+  /// Venue-specific tokenizer (Mercado Pago); null keeps the app-wide one.
+  final Future<Map<String, String>> Function(CardDetails card)? tokenizeCard;
+  final bool collectBillingAddress;
+
+  /// Short explanation shown above the cards, e.g. that cards aren't saved.
+  final String? notice;
+
   const PaymentMethodsCard({
     super.key,
     required this.savedCards,
@@ -35,6 +43,9 @@ class PaymentMethodsCard extends StatefulWidget {
     required this.isDark,
     this.isLoadingCards = false,
     this.beforeAddCard,
+    this.tokenizeCard,
+    this.collectBillingAddress = true,
+    this.notice,
   });
 
   @override
@@ -44,6 +55,9 @@ class PaymentMethodsCard extends StatefulWidget {
 class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
   late bool _isExpanded;
   bool _showAddCard = false;
+
+  /// New value for every completed card entry, so the next one starts at step one.
+  int _addCardSession = 0;
 
   @override
   void initState() {
@@ -61,7 +75,12 @@ class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
 
   Future<void> _startAddCard() async {
     if (widget.beforeAddCard != null && !await widget.beforeAddCard!()) return;
-    if (mounted) setState(() => _showAddCard = true);
+    if (mounted) {
+      setState(() {
+        _addCardSession++;
+        _showAddCard = true;
+      });
+    }
   }
 
   void _handleAddCardComplete(Map<String, String> cardData) {
@@ -191,12 +210,32 @@ class _PaymentMethodsCardState extends State<PaymentMethodsCard> {
                         )
                       : AnimatedCrossFade(
                           firstChild: AddNewCardWorkflow(
+                            key: ValueKey(_addCardSession),
                             isDark: widget.isDark,
                             onClose: () => setState(() => _showAddCard = false),
                             onComplete: _handleAddCardComplete,
+                            tokenizeCard: widget.tokenizeCard,
+                            collectBillingAddress: widget.collectBillingAddress,
                           ),
                           secondChild: Column(
                             children: [
+                              if (widget.notice != null)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    12,
+                                  ),
+                                  child: Text(
+                                    widget.notice!,
+                                    key: const ValueKey('payment-card-notice'),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: mutedColor,
+                                    ),
+                                  ),
+                                ),
                               if (widget.savedCards.isNotEmpty)
                                 SavedCardsList(
                                   cards: widget.savedCards,

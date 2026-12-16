@@ -78,6 +78,7 @@ class DPEClient:
         description: str = None,
         customer_info: Dict[str, Any] = None,
         proration_info: Dict[str, Any] = None,
+        seller_credential: Optional[str] = None,
     ) -> Dict[str, Any]:
         client = await self._get_client()
         
@@ -98,6 +99,9 @@ class DPEClient:
             payload["customer_info"] = customer_info
         if proration_info:
             payload["proration_info"] = proration_info
+        if seller_credential:
+            # Opaque to BE; routes the charge to the venue's Mercado Pago account.
+            payload["seller_credential"] = seller_credential
         
         response = await client.post(
             "/payments/charge",
@@ -118,11 +122,13 @@ class DPEClient:
                 "pix_qr_code": data.get("pix_qr_code"),
                 "pix_copia_e_cola": data.get("pix_copia_e_cola"),
                 "pix_qr_code_url": data.get("pix_qr_code_url"),
+                "pix_qr_code_base64": data.get("pix_qr_code_base64"),
                 "pix_expires_at": data.get("pix_expires_at"),
                 "card_last_four": data.get("card_last_four"),
                 "card_brand": data.get("card_brand"),
                 "acquirer_message": data.get("acquirer_message"),
                 "proration_credit_cents": data.get("proration_credit_cents"),
+                "seller_user_id": data.get("seller_user_id"),
             }
         
         error_data = response.json()
@@ -140,6 +146,7 @@ class DPEClient:
         amount: float = None,
         reason: str = None,
         idempotency_key: str = None,
+        seller_credential: Optional[str] = None,
     ) -> Dict[str, Any]:
         client = await self._get_client()
         
@@ -153,6 +160,8 @@ class DPEClient:
             payload["amount_cents"] = float_to_cents(amount)
         if reason:
             payload["reason"] = reason
+        if seller_credential:
+            payload["seller_credential"] = seller_credential
         
         response = await client.post(
             "/payments/refund",
@@ -178,6 +187,42 @@ class DPEClient:
             "http_status": response.status_code,
         }
     
+    async def _mercadopago(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        client = await self._get_client()
+        try:
+            response = await client.post(f"/mercadopago/oauth/{path}", json=body, headers=self._headers())
+        except httpx.HTTPError as exc:
+            # Callers treat an error dict as a controlled failure; a transport
+            # error must not surface as a 500 mid-OAuth-callback.
+            return {"status": "error", "error_code": "SERVER_UNAVAILABLE",
+                    "message": f"Payment engine unreachable ({type(exc).__name__})", "http_status": 503}
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code == 200:
+            return data
+        return {
+            "status": "error",
+            "http_status": response.status_code,
+            "error_code": data.get("error_code", "SERVER_UNAVAILABLE"),
+            "message": data.get("message", "Mercado Pago authorization failed"),
+        }
+
+    async def mercadopago_authorization_url(self, state: str, code_challenge: str) -> Dict[str, Any]:
+        return await self._mercadopago(
+            "authorize-url", {"state": state, "code_challenge": code_challenge}
+        )
+
+    async def mercadopago_exchange(self, code: str, code_verifier: Optional[str]) -> Dict[str, Any]:
+        body = {"code": code}
+        if code_verifier:
+            body["code_verifier"] = code_verifier
+        return await self._mercadopago("exchange", body)
+
+    async def mercadopago_refresh(self, seller_credential: str) -> Dict[str, Any]:
+        return await self._mercadopago("refresh", {"seller_credential": seller_credential})
+
     async def get_payment(self, payment_id: str) -> Dict[str, Any]:
         client = await self._get_client()
         

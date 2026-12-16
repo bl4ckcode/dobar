@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import logging
@@ -23,6 +24,11 @@ from .schemas import (
     ChargeResponseAPI,
     ErrorResponse,
     HealthResponse,
+    MercadoPagoAuthorizeRequest,
+    MercadoPagoAuthorizeResponse,
+    MercadoPagoCredentialResponse,
+    MercadoPagoExchangeRequest,
+    MercadoPagoRefreshRequest,
     PaymentMethodTypeAPI,
     PaymentStatusResponse,
     PixGenerateRequest,
@@ -101,7 +107,12 @@ class PaymentRoutes:
         ctx = RequestContext.get_current()
         request_id = ctx.request_id if ctx else str(uuid.uuid4())
 
-        fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+        # The seller credential is re-sealed on every token refresh, so a retry
+        # of the same charge may carry a different one: it is not part of the
+        # request's identity.
+        fingerprint = hashlib.sha256(
+            request.model_dump_json(exclude={"seller_credential"}).encode()
+        ).hexdigest()
         if payment_store.idempotency_conflicts(request.idempotency_key, fingerprint):
             return (
                 ErrorResponse(
@@ -116,7 +127,12 @@ class PaymentRoutes:
             logger.info(f"[{request_id}] Returning cached response for idempotency key")
             return ChargeResponseAPI(**cached), 200
 
-        gateway_result = gateway_registry.get_for_country(request.country)
+        if request.seller_credential:
+            # Split 1:1: the charge belongs to the venue's Mercado Pago account.
+            marketplace = gateway_registry.get("mercadopago")
+            gateway_result = ("mercadopago", marketplace) if marketplace else None
+        else:
+            gateway_result = gateway_registry.get_for_country(request.country)
         if not gateway_result:
             return (
                 ErrorResponse(
@@ -219,8 +235,13 @@ class PaymentRoutes:
                     "dpe_payment_id": payment_id,
                 },
             }
-            if gateway_name == "stone":
+            if gateway_name in ("stone", "mercadopago"):
                 charge_kwargs["amount_cents"] = effective_amount
+            if gateway_name == "mercadopago":
+                charge_kwargs["seller_credential"] = request.seller_credential
+                charge_kwargs["order_id"] = request.order_id
+                if request.description:
+                    charge_kwargs["description"] = request.description
 
             if proration_credit_cents:
                 charge_kwargs["metadata"]["proration_credit_cents"] = proration_credit_cents
@@ -250,6 +271,12 @@ class PaymentRoutes:
                     "card_id": payment_method.card_id,
                     "installments": payment_method.installments,
                 }
+                if payment_method.provider_method_id:
+                    charge_kwargs["payment_method"]["payment_method_id"] = (
+                        payment_method.provider_method_id
+                    )
+                if payment_method.issuer_id:
+                    charge_kwargs["payment_method"]["issuer_id"] = payment_method.issuer_id
             elif payment_method.type == PaymentMethodTypeAPI.PIX:
                 pm = {
                     "type": "pix",
@@ -286,9 +313,12 @@ class PaymentRoutes:
                 pix_qr_code=result.get("pix_qr_code"),
                 pix_copia_e_cola=result.get("pix_copia_e_cola"),
                 pix_expires_at=result.get("pix_expires_at"),
+                pix_qr_code_url=result.get("pix_qr_code_url"),
+                pix_qr_code_base64=result.get("pix_qr_code_base64"),
                 card_last_four=result.get("card_last_four"),
                 card_brand=result.get("card_brand"),
                 proration_credit_cents=proration_credit_cents,
+                seller_user_id=result.get("seller_user_id"),
             )
 
             stored = {
@@ -306,6 +336,8 @@ class PaymentRoutes:
                 "refunded_amount_cents": 0,
                 "created_at": now.isoformat(),
             }
+            if result.get("seller_user_id"):
+                stored["seller_user_id"] = result["seller_user_id"]
             if proration_credit_cents:
                 stored["proration_credit_cents"] = proration_credit_cents
                 stored["effective_amount_cents"] = request.amount_cents - proration_credit_cents
@@ -369,19 +401,34 @@ class PaymentRoutes:
                 request_id=request_id,
             ), 400
         
+        refund_kwargs: Dict[str, Any] = {}
+        if gateway_name == "mercadopago":
+            if not request.seller_credential:
+                return ErrorResponse(
+                    error_code="SELLER_NOT_CONNECTED",
+                    message="The venue's Mercado Pago credential is required",
+                    request_id=request_id,
+                ), 409
+            refund_kwargs = {
+                "seller_credential": request.seller_credential,
+                "amount_cents": refund_amount_cents,
+            }
+
         try:
             result = await gateway.refund_charge(
                 charge_id=payment.get("gateway_id"),
                 amount=refund_amount_cents / 100.0,
                 idempotency_key=request.idempotency_key,
+                **refund_kwargs,
             )
             
             if result.get("status") == "error":
+                refund_error = result.get("error_code", "GATEWAY_ERROR")
                 return ErrorResponse(
-                    error_code=result.get("error_code", "GATEWAY_ERROR"),
+                    error_code=refund_error,
                     message=result.get("message", "Refund failed"),
                     request_id=request_id,
-                ), 502
+                ), (409 if refund_error.startswith("SELLER_") else 502)
             
             refund_id = generate_refund_id()
             now = datetime.now(timezone.utc)
@@ -747,10 +794,15 @@ class WebhookRoutes:
 
     @staticmethod
     async def process_gateway_webhook(
-        gateway_name: str, payload_bytes: bytes, headers: dict
+        gateway_name: str, payload_bytes: bytes, headers: dict, query: dict | None = None
     ) -> tuple[Dict[str, Any] | ErrorResponse, int]:
         ctx = RequestContext.get_current()
         request_id = ctx.request_id if ctx else str(uuid.uuid4())
+
+        if gateway_name == "mercadopago":
+            return await MercadoPagoRoutes.process_webhook(
+                payload_bytes, headers, query or {}, request_id
+            )
 
         import os
 
@@ -925,3 +977,253 @@ class WebhookRoutes:
                 ),
                 500,
             )
+
+
+_MP_FINAL_STATUSES = {"succeeded", "failed", "refunded", "disputed"}
+_MP_PAYMENT_LOCKS: dict = {}
+
+
+def _mp_payment_lock(payment_ref: str) -> "asyncio.Lock":
+    return _MP_PAYMENT_LOCKS.setdefault(payment_ref, asyncio.Lock())
+
+
+def _backend_target() -> tuple[str, str]:
+    import os
+
+    return (
+        os.getenv("BARZ_BACKEND_URL", "http://localhost:8000"),
+        os.getenv("DPE_SERVICE_SECRET") or "",
+    )
+
+
+class MercadoPagoRoutes:
+    """Split 1:1 onboarding (OAuth) and webhooks for venue-owned Mercado Pago accounts.
+
+    The DPE never stores seller tokens: OAuth results come back sealed for the
+    backend to keep, and webhooks fetch the sealed credential from the backend
+    to re-read the payment from Mercado Pago before anything is forwarded.
+    """
+
+    @staticmethod
+    def _gateway() -> Any:
+        return gateway_registry.get("mercadopago")
+
+    @staticmethod
+    def _unavailable(request_id: str) -> tuple[ErrorResponse, int]:
+        return (
+            ErrorResponse(
+                error_code="GATEWAY_UNAVAILABLE",
+                message="Mercado Pago is not configured",
+                request_id=request_id,
+            ),
+            503,
+        )
+
+    @staticmethod
+    def _request_id() -> str:
+        ctx = RequestContext.get_current()
+        return ctx.request_id if ctx else str(uuid.uuid4())
+
+    @staticmethod
+    def _credential_response(
+        result: Dict[str, Any], request_id: str
+    ) -> tuple[MercadoPagoCredentialResponse | ErrorResponse, int]:
+        if result.get("status") == "error":
+            code = result.get("error_code", "GATEWAY_ERROR")
+            return (
+                ErrorResponse(
+                    error_code=code,
+                    message=result.get("message", "Mercado Pago authorization failed"),
+                    request_id=request_id,
+                ),
+                error_code_to_http_status(code),
+            )
+        return MercadoPagoCredentialResponse.model_validate({
+            key: result.get(key)
+            for key in MercadoPagoCredentialResponse.model_fields
+            if result.get(key) is not None
+        }), 200
+
+    @staticmethod
+    async def authorization_url(
+        request: MercadoPagoAuthorizeRequest,
+    ) -> tuple[MercadoPagoAuthorizeResponse | ErrorResponse, int]:
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(MercadoPagoRoutes._request_id())
+        url = gateway.authorization_url(request.state, code_challenge=request.code_challenge)
+        return MercadoPagoAuthorizeResponse(authorization_url=url), 200
+
+    @staticmethod
+    async def exchange(
+        request: MercadoPagoExchangeRequest,
+    ) -> tuple[MercadoPagoCredentialResponse | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.exchange_code(request.code, code_verifier=request.code_verifier)
+        return MercadoPagoRoutes._credential_response(result, request_id)
+
+    @staticmethod
+    async def refresh(
+        request: MercadoPagoRefreshRequest,
+    ) -> tuple[MercadoPagoCredentialResponse | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.refresh_credential(request.seller_credential)
+        return MercadoPagoRoutes._credential_response(result, request_id)
+
+    @staticmethod
+    async def process_webhook(
+        payload_bytes: bytes, headers: Dict[str, Any], query: Dict[str, Any], request_id: str
+    ) -> tuple[Dict[str, Any] | ErrorResponse, int]:
+        import json
+
+        import httpx
+
+        from .schemas import DpeBackendWebhookPayload
+
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        try:
+            body = json.loads(payload_bytes or b"{}")
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        data: Dict[str, Any] = body["data"] if isinstance(body.get("data"), dict) else {}
+        topic = query.get("type") or query.get("topic") or body.get("type")
+        data_id = str(query.get("data.id") or data.get("id") or "")
+
+        headers = {str(k).lower(): v for k, v in headers.items()}
+        if not gateway.verify_webhook(
+            headers.get("x-signature"), headers.get("x-request-id"), data_id
+        ):
+            logger.warning("[%s] Mercado Pago webhook signature rejected", request_id)
+            return (
+                ErrorResponse(
+                    error_code="UNAUTHORIZED",
+                    message="Invalid webhook signature",
+                    request_id=request_id,
+                ),
+                401,
+            )
+        if topic != "payment" or not data_id:
+            return {"status": "ignored", "reason": f"unhandled_topic: {topic}"}, 200
+        seller_user_id = str(body.get("user_id") or "")
+        if not seller_user_id:
+            return {"status": "ignored", "reason": "missing_seller"}, 200
+
+        backend_url, backend_secret = _backend_target()
+        auth_headers = {"X-Service-Auth": backend_secret, "X-Request-ID": request_id}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                lookup = await client.get(
+                    f"{backend_url}/payments/internal/mercadopago/sellers/{seller_user_id}/credential",
+                    headers=auth_headers,
+                )
+        except httpx.HTTPError:
+            lookup = None
+        if lookup is not None and lookup.status_code == 404:
+            return {"status": "ignored", "reason": "unknown_seller"}, 200
+        if lookup is None or lookup.status_code != 200:
+            return (
+                ErrorResponse(
+                    error_code="GATEWAY_UNAVAILABLE",
+                    message="Venue credential unavailable; retry later",
+                    request_id=request_id,
+                ),
+                503,
+            )
+        credential = lookup.json().get("seller_credential")
+
+        # One notification per payment at a time: provider read, forward and local
+        # write are one unit, so an older observation cannot overwrite a newer one.
+        async with _mp_payment_lock(data_id):
+                # The body only says which payment changed; its state comes from Mercado Pago.
+                provider = await gateway.get_charge(data_id, seller_credential=credential)
+                if provider.get("status") == "error":
+                    if provider.get("error_code") == "NOT_FOUND":
+                        return {"status": "ignored", "reason": "payment_not_found"}, 200
+                    return (
+                        ErrorResponse(
+                            error_code="GATEWAY_UNAVAILABLE",
+                            message="Payment provider state unavailable; retry later",
+                            request_id=request_id,
+                        ),
+                        503,
+                    )
+                status = provider.get("status")
+                if status not in _MP_FINAL_STATUSES:
+                    return {"status": "ignored", "reason": f"not_final: {status}"}, 200
+
+                metadata = provider.get("metadata") or {}
+                amount_cents = provider.get("amount") or 0
+                payment_id = str(metadata.get("dpe_payment_id") or "")
+                order_id = str(metadata.get("order_id") or provider.get("order_code") or "")
+                stored = payment_store.find_gateway_payment("mercadopago", {data_id})
+                if stored:
+                    payment_id, order_id = stored["payment_id"], stored["order_id"]
+                    if amount_cents and amount_cents != stored.get(
+                        "effective_amount_cents", stored["amount_cents"]
+                    ):
+                        return (
+                            ErrorResponse(
+                                error_code="VALIDATION_ERROR",
+                                message="Webhook amount does not match payment",
+                                request_id=request_id,
+                            ),
+                            422,
+                        )
+                    if stored["status"] == "succeeded" and status == "failed":
+                        return {"status": "ignored", "reason": "stale_payment_failure"}, 200
+                if not payment_id:
+                    return {"status": "ignored", "reason": "unknown_payment"}, 200
+
+                event_fields = {}
+                if status == "disputed":
+                    # The backend records disputes only for ``dispute.*`` events
+                    # and needs the venue in metadata.
+                    bar_id = (stored or {}).get("bar_id") or metadata.get("bar_id")
+                    event_fields = {
+                        "event": "dispute.opened",
+                        "dispute_id": data_id,
+                        "metadata": {"bar_id": str(bar_id or ""), "order_id": order_id,
+                                     "reason": "mercadopago_dispute"},
+                    }
+                out = DpeBackendWebhookPayload(
+                    **{"event": f"payment.{status}", **event_fields},
+                    payment_id=payment_id,
+                    order_id=order_id,
+                    status=status,
+                    amount_cents=amount_cents,
+                    currency="BRL",
+                    gateway="mercadopago",
+                    created_at=datetime.now(timezone.utc),
+                )
+                try:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        forwarded = await client.post(
+                            f"{backend_url}/payments/webhook",
+                            json=out.model_dump(mode="json"),
+                            headers=auth_headers,
+                        )
+                        forwarded.raise_for_status()
+                except httpx.HTTPError:
+                    logger.warning("[%s] Backend did not accept Mercado Pago event", request_id)
+                    return (
+                        ErrorResponse(
+                            error_code="GATEWAY_UNAVAILABLE",
+                            message="Backend unavailable; retry later",
+                            request_id=request_id,
+                        ),
+                        503,
+                    )
+                if stored:
+                    payment_store.update_payment(payment_id, {"status": status})
+                logger.info("[%s] Forwarded Mercado Pago payment %s (%s)", request_id, data_id, status)
+                return {"status": "processed"}, 200

@@ -95,6 +95,9 @@ ERROR_CODE_TO_HTTP = {
     "FORBIDDEN": 403,
     "NOT_FOUND": 404,
     "UNKNOWN_ERROR": 500,
+    # Mercado Pago Split 1:1: the venue's account is missing or its authorization lapsed.
+    "SELLER_NOT_CONNECTED": 409,
+    "SELLER_UNAUTHORIZED": 409,
 }
 
 
@@ -105,7 +108,10 @@ def error_code_to_http_status(error_code: str) -> int:
 class LogMaskingMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, masked_fields: Optional[list] = None):
         super().__init__(app)
-        self.masked_fields = set(masked_fields or ["token", "cvv", "number", "card", "password"])
+        self.masked_fields = set(masked_fields or [
+            "token", "cvv", "number", "card", "password",
+            "seller_credential", "code", "code_verifier", "refresh_token", "access_token",
+        ])
 
     def _mask_sensitive_data(self, data: Any) -> Any:
         if isinstance(data, dict):

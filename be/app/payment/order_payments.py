@@ -15,6 +15,7 @@ from app.auth.user_documents import validate_cpf
 from app.bars_and_restaurants.models.relational_models import Order, UserDocument
 from app.errors import APIError, ErrorCode
 from .models import IdempotencyKey, PaymentCard
+from . import venue_accounts
 
 
 def operation_key(user_id, operation, key):
@@ -49,12 +50,14 @@ async def customer_for_payment(db, user_id):
     return result
 
 
-async def resolve_payment_method(db, user_id, method):
+async def resolve_payment_method(db, user_id, method, provider=None):
     result = {"type": method["type"], "installments": method.get("installments", 1)}
     if result["type"] == "pix":
         return result
     if result["type"] != "card":
         raise APIError.validation_error("Unsupported payment method")
+    if (provider or venue_accounts.purchase_provider()) == venue_accounts.PROVIDER:
+        return _mercadopago_card(method)
     saved_id = method.get("payment_method_id")
     if saved_id:
         card = await db.fetch_one(PaymentCard.__table__.select().where(
@@ -74,12 +77,33 @@ async def resolve_payment_method(db, user_id, method):
     return result
 
 
+def _mercadopago_card(method):
+    """One-off Mercado Pago card: token and method id come from Mercado Pago's app-side tokenization."""
+    if method.get("payment_method_id"):
+        raise APIError.validation_error(
+            "Saved cards are not available at this venue yet",
+            details={"payment_method_id": ["Enter the card details again"]},
+        )
+    token, provider_method_id = method.get("token"), method.get("provider_method_id")
+    if not isinstance(token, str) or not isinstance(provider_method_id, str):
+        raise APIError.validation_error("A fresh Mercado Pago card token is required")
+    token, provider_method_id = token.strip(), provider_method_id.strip()
+    if not token or not provider_method_id:
+        raise APIError.validation_error("A fresh Mercado Pago card token is required")
+    result = {"type": "card", "installments": 1, "token": token, "provider_method_id": provider_method_id}
+    if method.get("issuer_id"):
+        result["issuer_id"] = str(method["issuer_id"])
+    return result
+
+
 def raise_payment_error(result):
     if result.get("status") != "error":
         return
     status = result.get("http_status", 502)
     code = result.get("error_code", "SERVER_UNAVAILABLE")
     message = result.get("message", "Payment service unavailable")
+    if code in venue_accounts.SELLER_ERRORS:
+        raise venue_accounts.venue_payments_unavailable()
     if status in (400, 422):
         raise APIError.validation_error(message)
     if status == 409:
@@ -121,7 +145,11 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             body = cached["response_body"]
             if body.get("fingerprint") != fingerprint:
                 raise APIError.conflict("Payment retry differs from the original attempt")
-            if body.get("result") and body["result"].get("http_status", 200) < 500:
+            previous = body.get("result") or {}
+            # A seller-authorization rejection happens before any charge, so it is
+            # not replayed: the owner may have reconnected since.
+            if previous and previous.get("http_status", 200) < 500 \
+                    and previous.get("error_code") not in venue_accounts.SELLER_ERRORS:
                 raise_payment_error(body["result"])
                 result = dict(body["result"])
                 if order["payment_status"] == "paid":
@@ -139,6 +167,13 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             previous = attempt["response_body"].get("result", {})
             if previous.get("status") not in ("error", "failed", "declined") or previous.get("http_status", 200) >= 500:
                 raise APIError.conflict("Resume the existing payment attempt before starting another")
+        account = None
+        if venue_accounts.mercadopago_purchases_enabled():
+            # Checked before the attempt is recorded, so an unconnected venue
+            # leaves no attempt behind to block a later one.
+            account = await venue_accounts.connected_account(db, order["bar_id"])
+            if account is None:
+                raise venue_accounts.venue_payments_unavailable()
         if not cached:
             await db.execute(IdempotencyKey.__table__.insert().values(
                 key=key, user_id=user_id, request_path=path, response_status=202,
@@ -146,12 +181,25 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
                 created_at=datetime.utcnow(), expires_at=datetime.utcnow() + timedelta(days=1)
             ))
     try:
-        result = await dpe.charge(
-            order_id=order_id, user_id=user_id, bar_id=order["bar_id"],
-            amount=money(order["total_price"]), currency="BRL", country="BR",
-            payment_method=method, customer_info=customer, idempotency_key=key,
-            metadata={"order_id": str(order_id), "bar_id": str(order["bar_id"])},
-        )
+        seller_credential = None
+        if account is not None:
+            seller_credential = await venue_accounts.usable_credential(db, dpe, account)
+        if account is not None and not seller_credential:
+            # Authorization lapsed while refreshing: recorded as a provider-side
+            # rejection so it does not block a later attempt.
+            result = {"status": "error", "http_status": 409, "error_code": "SELLER_UNAUTHORIZED",
+                      "message": "Venue payment account needs reconnection"}
+        else:
+            result = await dpe.charge(
+                order_id=order_id, user_id=user_id, bar_id=order["bar_id"],
+                amount=money(order["total_price"]), currency="BRL", country="BR",
+                payment_method=method, customer_info=customer, idempotency_key=key,
+                metadata={"order_id": str(order_id), "bar_id": str(order["bar_id"])},
+                **({"seller_credential": seller_credential} if seller_credential else {}),
+            )
+            if account is not None and result.get("error_code") in venue_accounts.SELLER_ERRORS:
+                await venue_accounts.mark_needs_reconnection(
+                    db, order["bar_id"], result["error_code"], seller_credential)
     except httpx.TimeoutException:
         raise APIError(status_code=504, error_code=ErrorCode.NETWORK_TIMEOUT,
                        message="Payment outcome is unknown; retry this payment attempt")

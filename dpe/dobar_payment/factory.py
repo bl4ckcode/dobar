@@ -21,6 +21,7 @@ from dobar_payment.interfaces import PaymentGateway, GatewayCapability
 from dobar_payment.gateways.stripe import StripePaymentGateway
 from dobar_payment.gateways.paypal import PaypalPaymentGateway
 from dobar_payment.gateways.stone import StonePaymentGateway
+from dobar_payment.gateways.mercadopago import MercadoPagoGateway
 from dobar_payment.middleware import (
     get_circuit_breaker,
     get_rate_limiter,
@@ -65,6 +66,8 @@ class GatewayRegistry:
         "stripe": StripePaymentGateway,
         "stone": StonePaymentGateway,
         "paypal": PaypalPaymentGateway,
+        # Split 1:1 per venue; selected explicitly, not by region, until cutover.
+        "mercadopago": MercadoPagoGateway,
     }
     
     # Region-based gateway recommendations
@@ -104,6 +107,20 @@ class GatewayRegistry:
             "PAGARME_ENV": os.getenv("PAGARME_ENV", "production"),
         }
         
+        # Mercado Pago (Split 1:1 marketplace) config
+        self._configs["mercadopago"] = {
+            key: os.getenv(key)
+            for key in (
+                "MP_CLIENT_ID",
+                "MP_CLIENT_SECRET",
+                "MP_REDIRECT_URI",
+                "MP_CREDENTIAL_KEYS",
+                "MP_WEBHOOK_SECRET",
+                "MP_NOTIFICATION_URL",
+                "MP_APPLICATION_FEE_BPS",
+            )
+        }
+
         # PayPal config
         self._configs["paypal"] = {
             "PAYPAL_CLIENT_ID": os.getenv("PAYPAL_CLIENT_ID"),

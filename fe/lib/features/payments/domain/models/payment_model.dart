@@ -33,6 +33,10 @@ class PaymentRequest {
   final int? paymentMethodId;
   final String? cardToken;
   final String? provider;
+
+  /// Mercado Pago one-off card (spec M01): brand id and issuer from tokenization.
+  final String? providerMethodId;
+  final String? issuerId;
   final int installments;
   final CustomerInfo? customerInfo;
   final String? description;
@@ -49,6 +53,8 @@ class PaymentRequest {
     this.paymentMethodId,
     this.cardToken,
     this.provider,
+    this.providerMethodId,
+    this.issuerId,
     this.installments = 1,
     this.customerInfo,
     this.description,
@@ -62,6 +68,8 @@ class PaymentRequest {
       if (cardToken != null) 'token': cardToken,
       if (paymentMethodId != null) 'payment_method_id': paymentMethodId,
       if (provider != null) 'provider': provider,
+      if (providerMethodId != null) 'provider_method_id': providerMethodId,
+      if (issuerId != null) 'issuer_id': issuerId,
       'installments': installments,
     };
 

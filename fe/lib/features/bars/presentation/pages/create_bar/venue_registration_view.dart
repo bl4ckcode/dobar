@@ -15,6 +15,8 @@ import 'package:barz/features/bars/domain/repositories/venue_draft_repository.da
 import 'package:barz/features/bars/domain/models/venue_draft.dart';
 import 'package:barz/features/bars/presentation/bloc/venue_draft_cubit.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
+import 'package:barz/features/venue_payments/presentation/mercadopago_connect_card.dart';
+import 'package:barz/features/venue_payments/presentation/venue_payment_account_cubit.dart';
 import 'package:barz/l10n/app_localizations.dart';
 
 class VenueRegistrationView extends StatefulWidget {
@@ -39,7 +41,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
   final _search = TextEditingController();
   List<PlacePrediction> _results = [];
   bool _searching = false, _searched = false, _lookupFailed = false;
-  bool _entering = false, _accessFailed = false;
+  bool _entering = false, _accessFailed = false, _accessReady = false;
   bool _allowPop = false;
   int _locationRevision = 0;
   int _lookupRevision = 0;
@@ -460,6 +462,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _notice(t.vp_afterCreate),
           Text(
             summary['masked'] as String? ?? '',
             style: Theme.of(context).textTheme.titleLarge,
@@ -491,6 +494,9 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // M01: in-app payments settle in the venue's Mercado Pago account,
+        // which can only be connected once the venue exists.
+        _notice(t.vp_afterCreate),
         _notice(t.b02_optional),
         Wrap(
           spacing: 8,
@@ -825,21 +831,28 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
     );
   }
 
-  Future<void> _enter() async {
+  /// Refreshes access to the new venue. With [navigate] false (right after
+  /// creation) the owner stays on this screen to connect Mercado Pago and
+  /// continues with the button.
+  Future<void> _enter({bool navigate = true}) async {
     if (_entering || cubit.state.draft?.barId == null) return;
-    setState(() {
-      _entering = true;
-      _accessFailed = false;
-    });
-    final ok = await getItInjector<SessionBloc>().refreshAndSelectVenue(
-      cubit.state.draft!.barId!,
-    );
-    if (!mounted) return;
-    setState(() {
-      _entering = false;
-      _accessFailed = !ok;
-    });
-    if (ok) {
+    var ok = _accessReady;
+    if (!ok) {
+      setState(() {
+        _entering = true;
+        _accessFailed = false;
+      });
+      ok = await getItInjector<SessionBloc>().refreshAndSelectVenue(
+        cubit.state.draft!.barId!,
+      );
+      if (!mounted) return;
+      setState(() {
+        _entering = false;
+        _accessFailed = !ok;
+        _accessReady = ok;
+      });
+    }
+    if (ok && navigate) {
       setState(() => _allowPop = true);
       if (p['menu_import_intent'] == true) {
         AppRoute.businessMenuReader.go(
@@ -953,6 +966,15 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 16),
+            // The creator owns the new venue, so they can connect right away.
+            if (cubit.state.draft?.barId != null &&
+                getItInjector.isRegistered<VenuePaymentAccountCubit>()) ...[
+              MercadoPagoConnectCard(
+                barId: cubit.state.draft!.barId!,
+                canManage: true,
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_accessFailed) _notice(t.b02_accessFailed, error: true),
             if (_entering) const LinearProgressIndicator(),
             _button(
@@ -1136,7 +1158,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
             previous.phase != VenuePhase.created &&
             current.phase == VenuePhase.created,
         listener: (_, state) {
-          _enter();
+          _enter(navigate: false);
         },
         builder: (context, state) {
           final editing = state.phase == VenuePhase.editing;

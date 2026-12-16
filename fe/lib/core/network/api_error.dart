@@ -27,6 +27,7 @@ enum ErrorCode {
   walletLimitExceeded,
   minimumAmountNotMet,
   maximumAmountExceeded,
+  venuePaymentsUnavailable,
   orderNotFound,
   orderCancelled,
   orderAlreadyPaid,

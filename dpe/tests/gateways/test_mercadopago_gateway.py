@@ -1,0 +1,287 @@
+"""Mercado Pago Split 1:1 adapter: mocked HTTP only, no provider calls."""
+
+import hashlib
+import hmac
+import json
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from dobar_payment.gateways.mercadopago import (
+    MercadoPagoGateway,
+    SellerCredentialError,
+    verify_webhook_signature,
+)
+
+KEY = Fernet.generate_key().decode()
+CUSTOMER = {"name": "Ana Souza Lima", "email": "ana@example.com", "document": "123.456.789-09"}
+
+
+class Recorder:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.responses.pop(0)
+
+
+def make_gateway(responses=(), **overrides):
+    recorder = Recorder(responses)
+    config = {
+        "MP_CLIENT_ID": "app-1",
+        "MP_CLIENT_SECRET": "secret-1",
+        "MP_REDIRECT_URI": "https://api.example.com/mp/callback",
+        "MP_CREDENTIAL_KEYS": KEY,
+        "MP_NOTIFICATION_URL": "https://dpe.example.com/webhooks/mercadopago",
+        **overrides,
+    }
+    return MercadoPagoGateway(config, transport=httpx.MockTransport(recorder)), recorder
+
+
+def sealed(gateway, **extra):
+    return gateway.seal_credential(
+        {"access_token": "APP_USR-seller", "refresh_token": "TG-r1", **extra}
+    )
+
+
+def body_of(request):
+    return json.loads(request.content)
+
+
+def test_unconfigured_without_encryption_key():
+    gateway, _ = make_gateway(MP_CREDENTIAL_KEYS="")
+    assert not gateway.is_configured
+
+
+def test_authorization_url_carries_state_and_redirect():
+    gateway, _ = make_gateway()
+    query = parse_qs(urlparse(gateway.authorization_url("st-123", code_challenge="abc")).query)
+    assert query["client_id"] == ["app-1"]
+    assert query["state"] == ["st-123"]
+    assert query["redirect_uri"] == ["https://api.example.com/mp/callback"]
+    assert query["code_challenge_method"] == ["S256"]
+
+
+async def test_exchange_code_returns_sealed_credential_only():
+    token_body = {
+        "access_token": "APP_USR-seller",
+        "refresh_token": "TG-r1",
+        "user_id": 998877,
+        "public_key": "APP_USR-pk",
+        "live_mode": False,
+        "expires_in": 15552000,
+        "scope": "offline_access payments read write",
+    }
+    gateway, rec = make_gateway([httpx.Response(200, json=token_body)])
+    result = await gateway.exchange_code("TG-code", code_verifier="verifier")
+
+    form = parse_qs(rec.requests[0].content.decode())
+    assert rec.requests[0].url.path == "/oauth/token"
+    assert form["grant_type"] == ["authorization_code"] and form["code_verifier"] == ["verifier"]
+    assert result["status"] == "success"
+    assert result["seller_user_id"] == "998877"
+    assert result["can_refresh"] is True
+    assert "APP_USR-seller" not in json.dumps(result)
+    assert gateway.open_credential(result["seller_credential"])["access_token"] == "APP_USR-seller"
+
+
+async def test_refresh_uses_rotating_refresh_token():
+    gateway, rec = make_gateway(
+        [
+            httpx.Response(
+                200,
+                json={"access_token": "APP_USR-new", "refresh_token": "TG-r2", "expires_in": 100},
+            )
+        ]
+    )
+    result = await gateway.refresh_credential(sealed(gateway))
+    assert parse_qs(rec.requests[0].content.decode())["refresh_token"] == ["TG-r1"]
+    assert gateway.open_credential(result["seller_credential"])["refresh_token"] == "TG-r2"
+
+
+async def test_rejected_oauth_is_seller_unauthorized():
+    gateway, _ = make_gateway([httpx.Response(400, json={"error": "invalid_grant"})])
+    result = await gateway.exchange_code("expired")
+    assert result["error_code"] == "SELLER_UNAUTHORIZED"
+
+
+def test_old_key_still_opens_after_rotation():
+    old, _ = make_gateway()
+    credential = sealed(old)
+    rotated, _ = make_gateway(MP_CREDENTIAL_KEYS=f"{Fernet.generate_key().decode()},{KEY}")
+    assert rotated.open_credential(credential)["access_token"] == "APP_USR-seller"
+    stranger, _ = make_gateway(MP_CREDENTIAL_KEYS=Fernet.generate_key().decode())
+    with pytest.raises(SellerCredentialError):
+        stranger.open_credential(credential)
+
+
+async def test_pix_charge_uses_seller_token_and_maps_qr():
+    payment = {
+        "id": 123456789,
+        "status": "pending",
+        "status_detail": "pending_waiting_transfer",
+        "transaction_amount": 42.5,
+        "currency_id": "BRL",
+        "payment_method_id": "pix",
+        "payment_type_id": "bank_transfer",
+        "external_reference": "order-77",
+        "collector_id": 998877,
+        "date_of_expiration": "2026-12-14T12:30:00.000-03:00",
+        "point_of_interaction": {
+            "transaction_data": {
+                "qr_code": "00020126...",
+                "qr_code_base64": "iVBOR...",
+                "ticket_url": "https://www.mercadopago.com.br/payments/123456789/ticket",
+            }
+        },
+    }
+    gateway, rec = make_gateway([httpx.Response(201, json=payment)])
+    result = await gateway.create_charge(
+        42.5,
+        "BRL",
+        CUSTOMER,
+        {"type": "pix"},
+        "idem-1",
+        seller_credential=sealed(gateway),
+        amount_cents=4250,
+        order_id="order-77",
+        metadata={"order_id": "order-77", "dpe_payment_id": "pay_1"},
+    )
+
+    request = rec.requests[0]
+    body = body_of(request)
+    assert request.headers["Authorization"] == "Bearer APP_USR-seller"
+    assert request.headers["X-Idempotency-Key"] == "idem-1"
+    assert body["transaction_amount"] == 42.5
+    assert body["payment_method_id"] == "pix"
+    assert "application_fee" not in body  # zero commission at launch
+    assert body["payer"]["identification"] == {"type": "CPF", "number": "12345678909"}
+    assert body["payer"]["first_name"] == "Ana" and body["payer"]["last_name"] == "Souza Lima"
+    assert body["notification_url"].endswith("/webhooks/mercadopago")
+    assert result["status"] == "pending"
+    assert result["charge_id"] == "123456789"
+    assert result["amount"] == 4250
+    assert result["pix_copia_e_cola"] == "00020126..."
+    assert result["seller_user_id"] == "998877"
+
+
+async def test_card_charge_with_application_fee():
+    payment = {
+        "id": 1,
+        "status": "approved",
+        "transaction_amount": 100.0,
+        "payment_method_id": "master",
+        "payment_type_id": "credit_card",
+        "card": {"last_four_digits": "4242"},
+    }
+    gateway, rec = make_gateway([httpx.Response(201, json=payment)], MP_APPLICATION_FEE_BPS="250")
+    result = await gateway.create_charge(
+        100,
+        "BRL",
+        CUSTOMER,
+        {"type": "credit_card", "card_token": "tok_1", "payment_method_id": "master"},
+        "idem-2",
+        seller_credential=sealed(gateway),
+        amount_cents=10000,
+    )
+    body = body_of(rec.requests[0])
+    assert body["application_fee"] == 2.5
+    assert body["installments"] == 1 and body["token"] == "tok_1"
+    assert result["status"] == "succeeded"
+    assert result["card_last_four"] == "4242"
+    assert result["application_fee_cents"] == 250
+
+
+@pytest.mark.parametrize(
+    "kwargs, payment_method, code",
+    [
+        ({"seller_credential": None}, {"type": "pix"}, "SELLER_NOT_CONNECTED"),
+        ({"seller_credential": "garbage"}, {"type": "pix"}, "SELLER_NOT_CONNECTED"),
+        ({"amount_cents": 0}, {"type": "pix"}, "INVALID_AMOUNT"),
+        ({"application_fee_cents": 1000}, {"type": "pix"}, "INVALID_AMOUNT"),
+        ({}, {"type": "credit_card", "card_token": "tok"}, "INVALID_CARD"),
+        ({}, {"type": "boleto"}, "INVALID_PAYMENT_METHOD"),
+    ],
+)
+async def test_charge_validation_makes_no_request(kwargs, payment_method, code):
+    gateway, rec = make_gateway()
+    base = {"seller_credential": sealed(gateway), "amount_cents": 1000, **kwargs}
+    result = await gateway.create_charge(10, "BRL", CUSTOMER, payment_method, "idem", **base)
+    assert result["error_code"] == code
+    assert rec.requests == []
+
+
+async def test_provider_errors_are_mapped_without_payload():
+    gateway, _ = make_gateway([httpx.Response(401, json={"message": "invalid token"})])
+    result = await gateway.create_charge(
+        10,
+        "BRL",
+        CUSTOMER,
+        {"type": "pix"},
+        "idem",
+        seller_credential=sealed(gateway),
+        amount_cents=1000,
+    )
+    assert result["error_code"] == "SELLER_UNAUTHORIZED"
+
+
+async def test_timeout_is_gateway_timeout():
+    def boom(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    gateway = MercadoPagoGateway(make_gateway()[0]._config, transport=httpx.MockTransport(boom))
+    result = await gateway.get_charge("1", seller_credential=sealed(gateway))
+    assert result["error_code"] == "GATEWAY_TIMEOUT"
+
+
+@pytest.mark.parametrize(
+    "mp_status, expected",
+    [
+        ("approved", "succeeded"),
+        ("in_process", "pending"),
+        ("rejected", "failed"),
+        ("refunded", "refunded"),
+        ("charged_back", "disputed"),
+    ],
+)
+async def test_get_charge_status_mapping(mp_status, expected):
+    gateway, rec = make_gateway(
+        [httpx.Response(200, json={"id": 5, "status": mp_status, "payment_method_id": "pix"})]
+    )
+    result = await gateway.get_charge("5", seller_credential=sealed(gateway))
+    assert rec.requests[0].url.path == "/v1/payments/5"
+    assert result["status"] == expected
+
+
+async def test_partial_refund_in_cents():
+    gateway, rec = make_gateway(
+        [httpx.Response(201, json={"id": 9, "amount": 12.34, "status": "approved"})]
+    )
+    result = await gateway.refund_charge(
+        "5", amount_cents=1234, idempotency_key="refund-1", seller_credential=sealed(gateway)
+    )
+    assert rec.requests[0].url.path == "/v1/payments/5/refunds"
+    assert body_of(rec.requests[0]) == {"amount": 12.34}
+    assert result["amount_refunded"] == 1234
+
+
+def _signature(secret, data_id, request_id, ts):
+    manifest = f"id:{data_id};request-id:{request_id};ts:{ts};"
+    return hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+
+
+def test_webhook_signature():
+    ts = "1765720000000"
+    v1 = _signature("whsec", "123456", "req-1", ts)
+    header = f"ts={ts},v1={v1}"
+    now = int(ts) / 1000
+    assert verify_webhook_signature("whsec", header, "req-1", "123456", now=now)
+    assert not verify_webhook_signature("other", header, "req-1", "123456", now=now)
+    assert not verify_webhook_signature("whsec", header, "req-2", "123456", now=now)
+    assert not verify_webhook_signature("whsec", header, "req-1", "123456", now=now + 3600)
+    assert not verify_webhook_signature("whsec", None, "req-1", "123456", now=now)
+    assert not verify_webhook_signature("", header, "req-1", "123456", now=now)

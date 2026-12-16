@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "product-decisions-2026-12-14",
+      "note": "Provider decisions after Pagar.me declined the account; recorded in M01 'Product decisions'."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "M01-R01",
+      "source": "product-decisions-2026-12-14",
+      "source_text": "Customer purchases at the bar move to Mercado Pago Split 1:1; the venue connects its own Mercado Pago account through OAuth.",
+      "specs": ["M01"],
+      "criteria": ["M01-AC01", "M01-AC02"]
+    },
+    {
+      "id": "M01-R02",
+      "source": "product-decisions-2026-12-14",
+      "source_text": "The money does not pass through Dobar's CNPJ: the payment is created in the venue's account and settles there.",
+      "specs": ["M01"],
+      "criteria": ["M01-AC03", "M01-AC04"]
+    },
+    {
+      "id": "M01-R03",
+      "source": "product-decisions-2026-12-14",
+      "source_text": "Dobar takes no per-order fee at launch; a fee must remain possible later without a new integration.",
+      "specs": ["M01"],
+      "criteria": ["M01-AC05"]
+    },
+    {
+      "id": "M01-R04",
+      "source": "product-decisions-2026-12-14",
+      "source_text": "Payment confirmation, refunds and webhooks keep the existing safety rules: authenticated provider evidence, idempotency, integer cents and no secrets in logs.",
+      "specs": ["M01"],
+      "criteria": ["M01-AC06", "M01-AC07", "M01-AC08"]
+    }
+  ]
+}

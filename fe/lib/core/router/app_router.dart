@@ -1,4 +1,5 @@
 import 'package:barz/features/venues/domain/venue_category.dart';
+import 'package:barz/features/venue_payments/presentation/mercadopago_return_notice.dart';
 import 'package:barz/features/venues/presentation/pages/category_venues_page.dart';
 import 'package:barz/features/user/domain/usecases/user_usecase.dart';
 import 'package:barz/features/payments/presentation/pages/payment_methods_page.dart';
@@ -319,7 +320,14 @@ final appRouter = GoRouter(
         GoRoute(
           path: AppRoute.businessSettings.path,
           name: AppRoute.businessSettings.name,
-          builder: (context, state) => const BusinessSettingsPage(),
+          // Mercado Pago's OAuth callback (BE) returns owners here with
+          // ?mercadopago=connected|error&reason=… (spec M01).
+          builder: (context, state) => MercadoPagoReturnNotice(
+            result: state.uri.queryParameters['mercadopago'],
+            reason: state.uri.queryParameters['reason'],
+            cleanPath: AppRoute.businessSettings.path,
+            child: const BusinessSettingsPage(),
+          ),
         ),
       ],
     ),

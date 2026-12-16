@@ -1,0 +1,589 @@
+"""Mercado Pago gateway: Split 1:1 (marketplace) purchases for Brazilian venues.
+
+Each venue (seller) connects its own Mercado Pago account through OAuth. Payments
+are created with the seller's access token, so the money settles in the venue's
+account; Dobar's optional commission travels as ``application_fee``.
+
+The DPE has no durable storage, so seller tokens never live here between calls:
+``exchange_code``/``refresh_credential`` return an opaque, encrypted
+``seller_credential`` that the backend stores and passes back on every call. The
+backend never sees a plaintext token; rotating ``MP_CREDENTIAL_KEYS`` (newest
+first) keeps older ciphertexts readable.
+
+Amounts on the wire are integer cents; Mercado Pago takes decimal reais, converted
+here and only here.
+
+Docs: https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from decimal import ROUND_DOWN, Decimal
+from typing import Any, Dict, Optional, Set
+from urllib.parse import urlencode
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+
+from dobar_payment.interfaces import GatewayCapability, PaymentGateway
+
+_logger = logging.getLogger(__name__)
+
+API_BASE = "https://api.mercadopago.com"
+AUTH_BASE = "https://auth.mercadopago.com/authorization"
+PAYMENT_METHODS = {"credit_card", "debit_card", "pix"}
+DEFAULT_PIX_EXPIRES_IN = 30 * 60
+# Refresh ahead of the 180-day expiry so a venue is never cut off mid-service.
+REFRESH_MARGIN = timedelta(days=15)
+
+ERR_NOT_CONFIGURED = "Mercado Pago credentials not configured"
+ERR_SELLER_REQUIRED = "A connected seller credential is required"
+
+# Mercado Pago payment status -> DPE status.
+_STATUS = {
+    "approved": "succeeded",
+    "authorized": "authorized",
+    "pending": "pending",
+    "in_process": "pending",
+    "rejected": "failed",
+    "cancelled": "failed",
+    "refunded": "refunded",
+    "charged_back": "disputed",
+    "in_mediation": "disputed",
+}
+
+
+class SellerCredentialError(Exception):
+    """The seller credential is missing, unreadable or was sealed with an unknown key."""
+
+
+def _cents_to_reais(cents: int) -> float:
+    # Exact for whole cents; JSON needs a number, not a Decimal.
+    return float(Decimal(cents) / Decimal(100))
+
+
+def _reais_to_cents(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    return int((Decimal(str(value)) * 100).to_integral_value())
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def verify_webhook_signature(
+    secret: str,
+    x_signature: Optional[str],
+    x_request_id: Optional[str],
+    data_id: Optional[str],
+    max_age_seconds: Optional[int] = 300,
+    now: Optional[float] = None,
+) -> bool:
+    """Validate Mercado Pago's ``x-signature`` (``ts=...,v1=...``) header.
+
+    The signed manifest is ``id:{data.id};request-id:{x-request-id};ts:{ts};`` where
+    ``data.id`` comes from the notification URL's query string (lower-cased when
+    alphanumeric) and absent parts are omitted.
+    """
+    if not secret or not x_signature:
+        return False
+    parts: Dict[str, str] = {}
+    for item in x_signature.split(","):
+        key, _, value = item.strip().partition("=")
+        if key and value:
+            parts[key.strip()] = value.strip()
+    ts, received = parts.get("ts"), parts.get("v1")
+    if not ts or not received:
+        return False
+    if max_age_seconds is not None:
+        try:
+            # Mercado Pago sends ts in milliseconds.
+            age = (now if now is not None else time.time()) - int(ts) / 1000
+        except ValueError:
+            return False
+        if abs(age) > max_age_seconds:
+            return False
+    manifest = ""
+    if data_id:
+        manifest += f"id:{data_id.lower() if data_id.isalnum() else data_id};"
+    if x_request_id:
+        manifest += f"request-id:{x_request_id};"
+    manifest += f"ts:{ts};"
+    expected = hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, received)
+
+
+class MercadoPagoGateway(PaymentGateway):
+    GATEWAY_NAME = "mercadopago"
+    SUPPORTED_CURRENCIES: Set[str] = {"BRL"}
+    CAPABILITIES: Set[GatewayCapability] = {
+        GatewayCapability.PIX,
+        GatewayCapability.CREDIT_CARD,
+        GatewayCapability.DEBIT_CARD,
+        GatewayCapability.PARTIAL_REFUND,
+        GatewayCapability.WEBHOOKS,
+    }
+
+    def __init__(
+        self, config: Dict[str, Any], transport: Optional[httpx.AsyncBaseTransport] = None
+    ):
+        super().__init__(config)
+        self._client_id = config.get("MP_CLIENT_ID") or ""
+        self._client_secret = config.get("MP_CLIENT_SECRET") or ""
+        self._redirect_uri = config.get("MP_REDIRECT_URI") or ""
+        self._notification_url = config.get("MP_NOTIFICATION_URL") or None
+        self._webhook_secret = config.get("MP_WEBHOOK_SECRET") or ""
+        self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
+        self._timeout = float(config.get("MP_TIMEOUT_SECONDS") or 20)
+        self._transport = transport
+        keys = [k.strip() for k in (config.get("MP_CREDENTIAL_KEYS") or "").split(",") if k.strip()]
+        self._fernet: Optional[MultiFernet] = None
+        if keys:
+            try:
+                self._fernet = MultiFernet([Fernet(k) for k in keys])
+            except (ValueError, TypeError):
+                _logger.error("MP_CREDENTIAL_KEYS is not a list of valid Fernet keys")
+        self._configured = bool(
+            self._client_id and self._client_secret and self._redirect_uri and self._fernet
+        )
+
+    @property
+    def is_configured(self) -> bool:
+        return self._configured
+
+    # ------------------------------------------------------------------ helpers
+
+    def _error(self, message: str, **extra: Any) -> Dict[str, Any]:
+        return {"status": "error", "provider": self.GATEWAY_NAME, "message": message, **extra}
+
+    def _http(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=API_BASE, timeout=self._timeout, transport=self._transport
+        )
+
+    def seal_credential(self, data: Dict[str, Any]) -> str:
+        if not self._fernet:
+            raise SellerCredentialError("credential encryption is not configured")
+        return self._fernet.encrypt(json.dumps(data, separators=(",", ":")).encode()).decode()
+
+    def open_credential(self, sealed: Optional[str]) -> Dict[str, Any]:
+        if not sealed or not self._fernet:
+            raise SellerCredentialError("missing seller credential")
+        try:
+            data = json.loads(self._fernet.decrypt(sealed.encode()))
+        except (InvalidToken, ValueError) as exc:
+            raise SellerCredentialError("unreadable seller credential") from exc
+        if not isinstance(data, dict) or not data.get("access_token"):
+            raise SellerCredentialError("seller credential has no access token")
+        return data
+
+    def _seller_token(self, kwargs: Dict[str, Any]) -> str:
+        return str(self.open_credential(kwargs.get("seller_credential"))["access_token"])
+
+    def _provider_error(self, response: httpx.Response) -> Dict[str, Any]:
+        status = response.status_code
+        cause = ""
+        try:
+            body = response.json()
+            causes = body.get("cause") or []
+            # Codes only: provider bodies can echo payer data.
+            cause = ",".join(str(c.get("code")) for c in causes if isinstance(c, dict))
+        except ValueError:
+            pass
+        _logger.warning("Mercado Pago API error status=%s causes=%s", status, cause or "-")
+        if status in (400, 422):
+            return self._error("Mercado Pago rejected payment data", error_code="VALIDATION_ERROR")
+        if status in (401, 403):
+            return self._error(
+                "Seller authorization is invalid or revoked", error_code="SELLER_UNAUTHORIZED"
+            )
+        if status == 404:
+            return self._error("Payment not found", error_code="NOT_FOUND")
+        if status == 409:
+            return self._error(
+                "Payment request is already processing", error_code="IDEMPOTENCY_CONFLICT"
+            )
+        if status == 429:
+            return self._error("Mercado Pago rate limit reached", error_code="RATE_LIMITED")
+        return self._error(
+            "Mercado Pago is temporarily unavailable", error_code="GATEWAY_UNAVAILABLE"
+        )
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        token: Optional[str] = None,
+        json_body: Optional[Dict[str, Any]] = None,
+        form: Optional[Dict[str, Any]] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> httpx.Response:
+        headers: Dict[str, str] = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if idempotency_key:
+            headers["X-Idempotency-Key"] = idempotency_key
+        async with self._http() as client:
+            return await client.request(method, path, headers=headers, json=json_body, data=form)
+
+    # -------------------------------------------------------------------- OAuth
+
+    def authorization_url(self, state: str, code_challenge: Optional[str] = None) -> str:
+        """URL the venue owner opens to connect their Mercado Pago account.
+
+        ``state`` must be an unguessable value the backend binds to the venue and
+        verifies on callback.
+        """
+        params = {
+            "client_id": self._client_id,
+            "response_type": "code",
+            "platform_id": "mp",
+            "state": state,
+            "redirect_uri": self._redirect_uri,
+        }
+        if code_challenge:
+            params.update(code_challenge=code_challenge, code_challenge_method="S256")
+        return f"{AUTH_BASE}?{urlencode(params)}"
+
+    def _credential_result(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        expires_in = int(body.get("expires_in") or 0)
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(seconds=expires_in) if expires_in else None
+        )
+        sealed = self.seal_credential(
+            {
+                "access_token": body.get("access_token"),
+                "refresh_token": body.get("refresh_token"),
+                "user_id": body.get("user_id"),
+                "expires_at": _iso(expires_at) if expires_at else None,
+            }
+        )
+        return {
+            "status": "success",
+            "provider": self.GATEWAY_NAME,
+            "seller_credential": sealed,
+            "seller_user_id": str(body.get("user_id")) if body.get("user_id") is not None else None,
+            "public_key": body.get("public_key"),
+            "live_mode": bool(body.get("live_mode")),
+            "scope": body.get("scope"),
+            "can_refresh": bool(body.get("refresh_token")),
+            "expires_at": _iso(expires_at) if expires_at else None,
+            "refresh_after": _iso(expires_at - REFRESH_MARGIN) if expires_at else None,
+        }
+
+    async def _token(self, form: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        form = {"client_id": self._client_id, "client_secret": self._client_secret, **form}
+        try:
+            response = await self._request("POST", "/oauth/token", form=form)
+        except httpx.TimeoutException:
+            return self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago OAuth transport failed (%s)", type(exc).__name__)
+            return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+        if response.status_code >= 400:
+            _logger.warning("Mercado Pago OAuth error status=%s", response.status_code)
+            if response.status_code in (400, 401, 403):
+                return self._error(
+                    "Mercado Pago authorization was rejected", error_code="SELLER_UNAUTHORIZED"
+                )
+            return self._error(
+                "Mercado Pago is temporarily unavailable", error_code="GATEWAY_UNAVAILABLE"
+            )
+        return self._credential_result(response.json())
+
+    async def exchange_code(self, code: str, code_verifier: Optional[str] = None) -> Dict[str, Any]:
+        """Exchange the single-use (10 min) authorization code for a sealed credential."""
+        form: Dict[str, Any] = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": self._redirect_uri,
+        }
+        if code_verifier:
+            form["code_verifier"] = code_verifier
+        return await self._token(form)
+
+    async def refresh_credential(self, seller_credential: str) -> Dict[str, Any]:
+        """Renew a seller credential. The refresh token rotates: store the new credential."""
+        try:
+            refresh_token = self.open_credential(seller_credential).get("refresh_token")
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_UNAUTHORIZED")
+        if not refresh_token:
+            return self._error(
+                "Seller credential cannot be refreshed; reconnect the account",
+                error_code="SELLER_UNAUTHORIZED",
+            )
+        return await self._token({"grant_type": "refresh_token", "refresh_token": refresh_token})
+
+    # ----------------------------------------------------------------- payments
+
+    def _application_fee_cents(self, amount_cents: int, kwargs: Dict[str, Any]) -> int:
+        fee = kwargs.get("application_fee_cents")
+        if fee is None:
+            fee = int(
+                (
+                    Decimal(amount_cents) * Decimal(self._fee_bps) / Decimal(10_000)
+                ).to_integral_value(rounding=ROUND_DOWN)
+            )
+        return int(fee)
+
+    @staticmethod
+    def _payer(customer: Dict[str, Any]) -> Dict[str, Any]:
+        document = "".join(ch for ch in str(customer.get("document") or "") if ch.isdigit())
+        name = (customer.get("name") or "").strip()
+        first, _, last = name.partition(" ")
+        payer: Dict[str, Any] = {"email": customer.get("email")}
+        if first:
+            payer["first_name"] = first
+        if last:
+            payer["last_name"] = last
+        if document:
+            payer["identification"] = {
+                "type": customer.get("document_type") or ("CPF" if len(document) == 11 else "CNPJ"),
+                "number": document,
+            }
+        return payer
+
+    def _normalize_payment(
+        self, body: Dict[str, Any], method: Optional[str] = None
+    ) -> Dict[str, Any]:
+        mp_status = body.get("status")
+        type_id = body.get("payment_type_id")
+        if not method:
+            method = (
+                "pix"
+                if body.get("payment_method_id") == "pix"
+                else ("debit_card" if type_id == "debit_card" else "credit_card")
+            )
+        result: Dict[str, Any] = {
+            "status": _STATUS.get(mp_status or "", "pending"),
+            "provider": self.GATEWAY_NAME,
+            "charge_id": str(body["id"]) if body.get("id") is not None else None,
+            "charge_status": mp_status,
+            "status_detail": body.get("status_detail"),
+            "order_code": body.get("external_reference"),
+            "amount": _reais_to_cents(body.get("transaction_amount")),
+            "amount_refunded": _reais_to_cents(body.get("transaction_amount_refunded")),
+            "currency": body.get("currency_id") or "BRL",
+            "payment_method": method,
+            "created_at": body.get("date_created"),
+            "seller_user_id": str(body["collector_id"]) if body.get("collector_id") else None,
+            "metadata": body.get("metadata") or {},
+        }
+        if method == "pix":
+            data = (body.get("point_of_interaction") or {}).get("transaction_data") or {}
+            result["pix_qr_code"] = data.get("qr_code")
+            result["pix_copia_e_cola"] = data.get("qr_code")
+            result["pix_qr_code_base64"] = data.get("qr_code_base64")
+            result["pix_qr_code_url"] = data.get("ticket_url")
+            result["pix_expires_at"] = body.get("date_of_expiration")
+        else:
+            card = body.get("card") or {}
+            result["card_last_four"] = card.get("last_four_digits")
+            result["card_brand"] = body.get("payment_method_id")
+        if result["status"] == "failed":
+            _logger.warning(
+                "Mercado Pago payment failed: status=%s detail=%s",
+                mp_status,
+                body.get("status_detail"),
+            )
+        return result
+
+    async def create_charge(
+        self,
+        amount: float,
+        currency: str,
+        customer: Optional[Dict[str, Any]] = None,
+        payment_method: Optional[Dict[str, Any]] = None,
+        idempotency_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Create a payment in the seller's account.
+
+        Required kwargs: ``seller_credential``. Optional: ``amount_cents`` (preferred),
+        ``application_fee_cents`` (else ``MP_APPLICATION_FEE_BPS``), ``order_id``,
+        ``metadata``, ``description``.
+
+        Card payments need ``payment_method.card_token`` (created in the app with
+        Mercado Pago's tokenization) and ``payment_method.payment_method_id`` (brand,
+        e.g. ``master``) as returned by Mercado Pago with the token.
+        """
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        if not customer or not customer.get("email"):
+            return self._error("Customer email is required", error_code="VALIDATION_ERROR")
+        if not payment_method:
+            return self._error("Payment method data is required", error_code="VALIDATION_ERROR")
+        if currency != "BRL":
+            return self._error("Mercado Pago purchases require BRL", error_code="INVALID_CURRENCY")
+        method = payment_method.get("type") or payment_method.get("payment_method", "credit_card")
+        if method == "card":
+            method = "credit_card"
+        if method not in PAYMENT_METHODS:
+            return self._error("Unsupported payment method", error_code="INVALID_PAYMENT_METHOD")
+
+        amount_cents = kwargs.get("amount_cents")
+        if amount_cents is None:
+            exact = Decimal(str(amount)) * 100
+            if exact != exact.to_integral_value():
+                return self._error("Amount must contain whole cents", error_code="INVALID_AMOUNT")
+            amount_cents = int(exact)
+        if not isinstance(amount_cents, int) or isinstance(amount_cents, bool) or amount_cents <= 0:
+            return self._error(
+                "Amount must contain positive integer cents", error_code="INVALID_AMOUNT"
+            )
+        fee_cents = self._application_fee_cents(amount_cents, kwargs)
+        if fee_cents < 0 or fee_cents >= amount_cents:
+            return self._error(
+                "Application fee must be below the amount", error_code="INVALID_AMOUNT"
+            )
+
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        if not idempotency_key:
+            return self._error("An idempotency key is required", error_code="VALIDATION_ERROR")
+
+        metadata = dict(kwargs.get("metadata") or {})
+        order_code = str(kwargs.get("order_id") or metadata.get("order_id") or idempotency_key)[:64]
+        body: Dict[str, Any] = {
+            "transaction_amount": _cents_to_reais(amount_cents),
+            "description": (kwargs.get("description") or "Dobar")[:255],
+            "external_reference": order_code,
+            "payer": self._payer(customer),
+            "metadata": metadata,
+        }
+        if self._notification_url:
+            body["notification_url"] = self._notification_url
+        if fee_cents:
+            body["application_fee"] = _cents_to_reais(fee_cents)
+        if method == "pix":
+            body["payment_method_id"] = "pix"
+            expires_in = int(payment_method.get("expires_in") or DEFAULT_PIX_EXPIRES_IN)
+            body["date_of_expiration"] = _iso(
+                datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+            )
+        else:
+            card_token = payment_method.get("card_token") or payment_method.get("token")
+            brand = payment_method.get("payment_method_id")
+            if not card_token or not brand:
+                return self._error(
+                    "A Mercado Pago card token and payment_method_id are required",
+                    error_code="INVALID_CARD",
+                )
+            body.update(token=card_token, payment_method_id=brand, installments=1)
+            if payment_method.get("issuer_id"):
+                body["issuer_id"] = payment_method["issuer_id"]
+            descriptor = (payment_method.get("statement_descriptor") or "")[:13]
+            if descriptor:
+                body["statement_descriptor"] = descriptor
+
+        try:
+            response = await self._request(
+                "POST", "/v1/payments", token=token, json_body=body, idempotency_key=idempotency_key
+            )
+        except httpx.TimeoutException:
+            return self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago charge transport failed (%s)", type(exc).__name__)
+            return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        result = self._normalize_payment(response.json(), method)
+        result["application_fee_cents"] = fee_cents
+        return result
+
+    async def get_charge(self, charge_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Re-read a payment with the seller's token: the source of truth for webhooks."""
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        if not charge_id:
+            return self._error("charge_id is required", error_code="VALIDATION_ERROR")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        try:
+            response = await self._request("GET", f"/v1/payments/{charge_id}", token=token)
+        except httpx.TimeoutException:
+            return self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago read transport failed (%s)", type(exc).__name__)
+            return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        return self._normalize_payment(response.json())
+
+    async def refund_charge(
+        self,
+        charge_id: Optional[str] = None,
+        payment_intent_id: Optional[str] = None,
+        amount: Optional[float] = None,
+        idempotency_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Full or partial refund (``amount_cents`` preferred over ``amount`` in reais).
+
+        In Split 1:1 the refund is taken from the seller's balance; if it is short,
+        Mercado Pago refunds only the marketplace's share and the venue owes the rest.
+        """
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        charge_id = charge_id or payment_intent_id
+        if not charge_id:
+            return self._error("charge_id is required", error_code="VALIDATION_ERROR")
+        if not idempotency_key:
+            return self._error("An idempotency key is required", error_code="VALIDATION_ERROR")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        amount_cents = kwargs.get("amount_cents")
+        if amount_cents is None and amount:
+            amount_cents = int((Decimal(str(amount)) * 100).to_integral_value())
+        body = {"amount": _cents_to_reais(amount_cents)} if amount_cents else {}
+        try:
+            response = await self._request(
+                "POST",
+                f"/v1/payments/{charge_id}/refunds",
+                token=token,
+                json_body=body,
+                idempotency_key=idempotency_key,
+            )
+        except httpx.TimeoutException:
+            return self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago refund transport failed (%s)", type(exc).__name__)
+            return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        refund = response.json()
+        return {
+            "status": "success",
+            "provider": self.GATEWAY_NAME,
+            "refund_id": str(refund.get("id")) if refund.get("id") is not None else None,
+            "charge_id": charge_id,
+            "amount_refunded": _reais_to_cents(refund.get("amount")),
+            "refund_status": refund.get("status"),
+        }
+
+    def verify_webhook(
+        self,
+        x_signature: Optional[str],
+        x_request_id: Optional[str],
+        data_id: Optional[str],
+    ) -> bool:
+        return verify_webhook_signature(self._webhook_secret, x_signature, x_request_id, data_id)
+
+    async def health_check(self) -> Dict[str, Any]:
+        return {"healthy": self._configured, "gateway": self.GATEWAY_NAME}
