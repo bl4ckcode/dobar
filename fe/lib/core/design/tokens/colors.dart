@@ -62,6 +62,10 @@ const Color pixGreenDark = Color(0xFF00875A);
 
 const Color successGreen = Color(0xFF28A745);
 const Color successGreenLight = Color(0xFFD4EDDA);
+
+// Live "ready" signal (order tracking): vivid enough to glow on onyx.
+const Color barzSuccessOnDark = Color(0xFF1FE066);
+const Color barzSuccessOnLight = Color(0xFF1CCA5B);
 const Color warningOrange = Color(0xFFFF9800);
 const Color warningOrangeLight = Color(0xFFFFF3E0);
 const Color errorRed = Color(0xFFDC3545);

@@ -1,8 +1,11 @@
 import 'package:barz/core/design/tokens/colors.dart';
-import 'package:barz/core/design/tokens/dobar_colors.dart';
+import 'package:barz/features/orders/presentation/widgets/tracking_surfaces.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
+/// Table badge plus "Call waiter" / "Directions": stacked on phones, one row
+/// of three from 640 px.
 class VenueTableInfo extends StatelessWidget {
   final String tableNumber;
   final VoidCallback onCallWaiter;
@@ -17,129 +20,105 @@ class VenueTableInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dobarColors = context.dobarColors;
+    final l10n = AppLocalizations.of(context)!;
+    final style = TrackingStyle.of(context);
+    final table = _TableCard(
+      tableNumber: tableNumber,
+      style: style,
+      l10n: l10n,
+    );
+    final callWaiter = _OutlineAction(
+      icon: LucideIcons.bell_ring,
+      label: l10n.order_call_waiter,
+      onTap: onCallWaiter,
+      style: style,
+    );
+    final directions = _OutlineAction(
+      icon: LucideIcons.map_pin,
+      label: l10n.order_directions,
+      onTap: onDirections,
+      style: style,
+    );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final double itemSpacing = constraints.maxWidth < 360 ? 4 : 8;
-
-        return Row(
-          children: [
-            Expanded(
-              flex: 10,
-              child: _InfoBox(
-                colors: dobarColors,
-                label: 'TABLE',
-                value: tableNumber,
-                iconPath: LucideIcons.layout_grid,
-                isGradient: true,
-              ),
-            ),
-            SizedBox(width: itemSpacing),
-            Expanded(
-              flex: 11,
-              child: _ActionButton(
-                colors: dobarColors,
-                label: 'Call waiter',
-                icon: LucideIcons.bell_ring,
-                onPressed: onCallWaiter,
-              ),
-            ),
-            SizedBox(width: itemSpacing),
-            Expanded(
-              flex: 11,
-              child: _ActionButton(
-                colors: dobarColors,
-                label: 'Directions',
-                icon: LucideIcons.map_pin,
-                onPressed: onDirections,
-              ),
-            ),
-          ],
-        );
-      },
+    if (MediaQuery.sizeOf(context).width < 640) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          table,
+          const SizedBox(height: 12),
+          callWaiter,
+          const SizedBox(height: 12),
+          directions,
+        ],
+      );
+    }
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: table),
+          const SizedBox(width: 12),
+          Expanded(child: callWaiter),
+          const SizedBox(width: 12),
+          Expanded(child: directions),
+        ],
+      ),
     );
   }
 }
 
-class _InfoBox extends StatelessWidget {
-  final DobarColors colors;
-  final String label;
-  final String value;
-  final IconData iconPath;
-  final bool isGradient;
+class _TableCard extends StatelessWidget {
+  final String tableNumber;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
 
-  const _InfoBox({
-    required this.colors,
-    required this.label,
-    required this.value,
-    required this.iconPath,
-    this.isGradient = false,
+  const _TableCard({
+    required this.tableNumber,
+    required this.style,
+    required this.l10n,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-      decoration: BoxDecoration(
-        color: colors.labelPrimary.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.labelPrimary.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    return GlassPanel(
+      padding: const EdgeInsets.all(16),
+      child: Row(
         children: [
           Container(
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              gradient: isGradient
-                  ? const LinearGradient(
-                      colors: [barzGoldGradientStart, barzGoldGradientEnd],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : null,
-              color: !isGradient ? barzGold.withValues(alpha: 0.15) : null,
-              borderRadius: BorderRadius.circular(10),
-              boxShadow: isGradient
-                  ? [
-                      BoxShadow(
-                        color: barzGold.withValues(alpha: 0.25),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : null,
+              gradient: TrackingStyle.goldGradient,
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: TrackingStyle.glow(barzGold),
             ),
-            child: Icon(
-              iconPath,
-              color: isGradient ? barzDark : barzGold,
-              size: 18,
+            child: const Icon(
+              LucideIcons.layout_grid,
+              size: 20,
+              color: barzDark,
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 8,
-              letterSpacing: 1.5,
-              fontWeight: FontWeight.bold,
-              color: colors.labelPrimary.withValues(alpha: 0.4),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.order_table.toUpperCase(), style: style.caption()),
+                const SizedBox(height: 2),
+                Text(
+                  tableNumber,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TrackingStyle.display(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: style.foreground,
+                    height: 1,
+                  ),
+                ),
+              ],
             ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 18,
-              height: 1,
-            ),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
@@ -147,59 +126,74 @@ class _InfoBox extends StatelessWidget {
   }
 }
 
-class _ActionButton extends StatelessWidget {
-  final DobarColors colors;
-  final String label;
+class _OutlineAction extends StatefulWidget {
   final IconData icon;
-  final VoidCallback onPressed;
+  final String label;
+  final VoidCallback onTap;
+  final TrackingStyle style;
 
-  const _ActionButton({
-    required this.colors,
-    required this.label,
+  const _OutlineAction({
     required this.icon,
-    required this.onPressed,
+    required this.label,
+    required this.onTap,
+    required this.style,
   });
 
   @override
+  State<_OutlineAction> createState() => _OutlineActionState();
+}
+
+class _OutlineActionState extends State<_OutlineAction> {
+  bool _highlighted = false;
+
+  void _setHighlighted(bool value) {
+    if (_highlighted != value) setState(() => _highlighted = value);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-        decoration: BoxDecoration(
-          color: colors.labelPrimary.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: colors.labelPrimary.withValues(alpha: 0.08),
+    final style = widget.style;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: widget.onTap,
+          onHover: _setHighlighted,
+          onFocusChange: _setHighlighted,
+          borderRadius: BorderRadius.circular(16),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            decoration: BoxDecoration(
+              color: _highlighted
+                  ? barzGold.withValues(alpha: 0.05)
+                  : style.glass,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _highlighted
+                    ? barzGold.withValues(alpha: 0.4)
+                    : style.border.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(widget.icon, size: 16, color: barzGold),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: style.foreground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: barzGold.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: barzGold, size: 18),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              label,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 11,
-                letterSpacing: -0.2,
-              ),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 4), // Balance height with _InfoBox
-          ],
         ),
       ),
     );

@@ -1,259 +1,242 @@
-import 'dart:ui';
 import 'package:barz/core/design/tokens/colors.dart';
-import 'package:barz/core/design/tokens/dobar_colors.dart';
 import 'package:barz/features/orders/domain/models/order_model.dart';
+import 'package:barz/features/orders/presentation/widgets/tracking_surfaces.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
+import 'package:intl/intl.dart';
 
+/// Receipt of the order: items, how it was paid and the total.
 class OrderSummaryCard extends StatelessWidget {
   final OrderModel order;
 
   const OrderSummaryCard({super.key, required this.order});
 
-  String _getPaymentMethodDisplay(String method) {
-    final lower = method.toLowerCase();
-    final orderIdStr = order.id.toString();
-    final last4 = orderIdStr.length >= 4
-        ? orderIdStr.substring(orderIdStr.length - 4)
-        : orderIdStr.padLeft(4, '0');
-
-    if (lower == 'pix') return 'Paid via PIX • ••$last4';
-    if (lower == 'credit_card' || lower == 'credit' || lower == 'card') {
-      return 'Paid via CARD • ••$last4';
+  String _paymentLine(AppLocalizations l10n) {
+    switch (order.paymentStatus) {
+      case 'paid':
+        final method = order.paymentMethod.toLowerCase() == 'pix'
+            ? 'PIX'
+            : l10n.order_method_card;
+        return l10n.order_paid_via(method);
+      case 'failed':
+        return l10n.order_payment_failed;
+      default:
+        return l10n.order_payment_pending;
     }
-    return 'Paid via ${method.toUpperCase()} • ••$last4';
   }
 
   @override
   Widget build(BuildContext context) {
-    final dobarColors = context.dobarColors;
+    final l10n = AppLocalizations.of(context)!;
+    final style = TrackingStyle.of(context);
+    final money = NumberFormat.currency(
+      locale: l10n.localeName,
+      name: 'BRL',
+      symbol: r'R$',
+      decimalDigits: 2,
+    );
+    final items = order.items;
+    final wide = MediaQuery.sizeOf(context).width >= 768;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: dobarColors.labelPrimary.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: dobarColors.labelPrimary.withValues(alpha: 0.1),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return GlassPanel(
+      elevated: true,
+      padding: EdgeInsets.all(wide ? 24 : 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              // Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: barzGold.withValues(alpha: 0.15),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Center(
-                          child: Icon(
-                            LucideIcons.clipboard_list,
-                            color: barzGold,
-                            size: 18,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Your order',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                          Text(
-                            '${order.items.length} items',
-                            style: TextStyle(
-                              color: dobarColors.labelPrimary.withValues(
-                                alpha: 0.5,
-                              ),
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Text(
-                    'RECEIPT',
-                    style: TextStyle(
-                      fontSize: 10,
-                      letterSpacing: 2,
-                      fontWeight: FontWeight.bold,
-                      color: dobarColors.labelPrimary.withValues(alpha: 0.4),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Items list
-              ...order.items.map(
-                (item) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child:
-                      Row(
-                            children: [
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: dobarColors.labelPrimary.withValues(
-                                    alpha: 0.05,
-                                  ),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    '${item.quantity}×',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.menuItemName,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w500,
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                    // Optional: add note if available in model (not in current model)
-                                  ],
-                                ),
-                              ),
-                              Text(
-                                'R\$ ${item.totalPrice.toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ],
-                          )
-                          .animate()
-                          .fadeIn(
-                            duration: const Duration(milliseconds: 400),
-                            delay: const Duration(milliseconds: 100),
-                          )
-                          .slideX(begin: -0.05),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: barzGold.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  LucideIcons.clipboard_list,
+                  size: 16,
+                  color: barzGold,
                 ),
               ),
-
-              const SizedBox(height: 12),
-
-              // Divider
-              _DashedDivider(
-                color: dobarColors.labelPrimary.withValues(alpha: 0.1),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.order_your_order,
+                      style: TrackingStyle.display(color: style.foreground),
+                    ),
+                    Text(
+                      l10n.order_items_count(items.length),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: style.mutedForeground,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-
-              const SizedBox(height: 16),
-
-              // Footer
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        LucideIcons.receipt,
-                        size: 14,
-                        color: dobarColors.labelPrimary.withValues(alpha: 0.4),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _getPaymentMethodDisplay(order.paymentMethod),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: dobarColors.labelPrimary.withValues(
-                            alpha: 0.4,
-                          ),
-                        ),
-                      ),
-                    ],
+              Text(l10n.order_receipt.toUpperCase(), style: style.caption()),
+            ],
+          ),
+          const SizedBox(height: 20),
+          for (var i = 0; i < items.length; i++)
+            _ItemRow(
+              item: items[i],
+              money: money,
+              style: style,
+              l10n: l10n,
+              showDivider: i < items.length - 1,
+            ).entrance(
+              context,
+              delay: Duration(milliseconds: 350 + 80 * i),
+              duration: const Duration(milliseconds: 400),
+              dy: 0,
+              dx: -8,
+            ),
+          const SizedBox(height: 20),
+          CustomPaint(
+            painter: _DashedLinePainter(color: style.border),
+            child: const SizedBox(height: 1, width: double.infinity),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Icon(LucideIcons.receipt, size: 14, color: style.mutedForeground),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _paymentLine(l10n),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: order.paymentStatus == 'failed'
+                        ? errorRed
+                        : style.mutedForeground,
                   ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        'TOTAL',
-                        style: TextStyle(
-                          fontSize: 10,
-                          letterSpacing: 2,
-                          fontWeight: FontWeight.bold,
-                          color: dobarColors.labelPrimary.withValues(
-                            alpha: 0.4,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        'R\$ ${order.totalPrice.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          color: barzGold,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 24,
-                        ),
-                      ),
-                    ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(l10n.order_total.toUpperCase(), style: style.caption()),
+                  const SizedBox(height: 2),
+                  Text(
+                    money.format(order.totalPrice),
+                    style: TrackingStyle.display(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: barzGold,
+                      height: 1,
+                    ),
                   ),
                 ],
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _DashedDivider extends StatelessWidget {
-  final Color color;
+class _ItemRow extends StatelessWidget {
+  final OrderItemModel item;
+  final NumberFormat money;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+  final bool showDivider;
 
-  const _DashedDivider({required this.color});
+  const _ItemRow({
+    required this.item,
+    required this.money,
+    required this.style,
+    required this.l10n,
+    required this.showDivider,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final boxWidth = constraints.constrainWidth();
-        const dashWidth = 4.0;
-        const dashSpace = 4.0;
-        final dashCount = (boxWidth / (dashWidth + dashSpace)).floor();
-        return Flex(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          direction: Axis.horizontal,
-          children: List.generate(dashCount, (_) {
-            return SizedBox(
-              width: dashWidth,
-              height: 1,
-              child: DecoratedBox(decoration: BoxDecoration(color: color)),
-            );
-          }),
-        );
-      },
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        border: showDivider
+            ? Border(
+                bottom: BorderSide(color: style.border.withValues(alpha: 0.5)),
+              )
+            : null,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: style.muted,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              '${item.quantity}×',
+              style: TrackingStyle.display(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: style.foreground,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.menuItemName,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: style.foreground,
+                  ),
+                ),
+                Text(
+                  l10n.order_item_unit_price(money.format(item.unitPrice)),
+                  style: TextStyle(fontSize: 12, color: style.mutedForeground),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            money.format(item.totalPrice),
+            style: TrackingStyle.display(fontSize: 14, color: style.foreground),
+          ),
+        ],
+      ),
     );
   }
+}
+
+class _DashedLinePainter extends CustomPainter {
+  final Color color;
+
+  const _DashedLinePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    const dash = 4.0;
+    const gap = 3.0;
+    for (var x = 0.0; x < size.width; x += dash + gap) {
+      canvas.drawLine(Offset(x, 0), Offset(x + dash, 0), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedLinePainter oldDelegate) =>
+      oldDelegate.color != color;
 }

@@ -22,7 +22,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "dob_98_venue_payment_accounts"
-down_revision: Union[str, None] = "dob_96_order_refunds"
+down_revision: Union[str, None] = "dob_97_status_history_timestamp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

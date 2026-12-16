@@ -1,419 +1,350 @@
 import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:barz/core/design/tokens/colors.dart';
-import 'package:barz/core/design/tokens/dobar_colors.dart';
+import 'package:barz/core/router/app_routes.dart';
 import 'package:barz/core/services/email_prompt_service.dart';
 import 'package:barz/core/services/websocket/order_tracking_service.dart';
+import 'package:barz/core/theme/theme_cubit.dart';
 import 'package:barz/core/utils/injections.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
+import 'package:barz/features/orders/domain/models/order_model.dart';
 import 'package:barz/features/orders/presentation/bloc/order_bloc.dart';
 import 'package:barz/features/orders/presentation/bloc/order_event.dart';
 import 'package:barz/features/orders/presentation/bloc/order_state.dart';
+import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
+import 'package:barz/features/orders/presentation/order_status_l10n.dart';
 import 'package:barz/features/orders/presentation/widgets/order_summary_card.dart';
 import 'package:barz/features/orders/presentation/widgets/progress_tracker.dart';
+import 'package:barz/features/orders/presentation/widgets/tracking_surfaces.dart';
 import 'package:barz/features/orders/presentation/widgets/venue_table_info.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
-import 'package:barz/features/session/presentation/bloc/session_state.dart';
-import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
 import 'package:barz/features/user/domain/usecases/user_usecase.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:barz/shared/presentation/widget/email_prompt_modal.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
-import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:confetti/confetti.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
+import 'package:go_router/go_router.dart';
 
+/// Customer view of one order's progress.
+///
+/// Expects an [OrderBloc] (with `LoadOrderTimeline` dispatched) from the
+/// route. Live status comes from the app-wide [ActiveOrderCubit] (WebSocket,
+/// with polling while disconnected); the global ActiveOrderHost shows the
+/// status-change notifications, so this page only updates its own visuals.
 class OrderTrackingPage extends StatefulWidget {
   final int orderId;
 
-  const OrderTrackingPage({super.key, required this.orderId});
+  /// Injectable for tests; defaults to the app-wide instance.
+  final ActiveOrderCubit? activeOrderCubit;
+
+  const OrderTrackingPage({
+    super.key,
+    required this.orderId,
+    this.activeOrderCubit,
+  });
 
   @override
   State<OrderTrackingPage> createState() => _OrderTrackingPageState();
 }
 
-class _OrderTrackingPageState extends State<OrderTrackingPage>
-    with TickerProviderStateMixin {
-  Timer? _pollingTimer;
-  late ConfettiController _confettiController;
-  late AnimationController _pulseController;
+class _OrderTrackingPageState extends State<OrderTrackingPage> {
+  late final ActiveOrderCubit _activeOrders;
+  late final _GoldConfetti _confetti;
+  final ValueNotifier<Duration> _elapsed = ValueNotifier(Duration.zero);
+  Timer? _elapsedTimer;
 
-  OrderStatus _currentStatus = OrderStatus.pending;
-  bool _firedReady = false;
+  OrderModel? _order;
+  OrderStatus? _currentStatus;
   bool _hasShownEmailPrompt = false;
-  final DateTime _startTime = DateTime.now();
-  Timer? _timer;
-  Duration _elapsed = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _confettiController = ConfettiController(
-      duration: const Duration(seconds: 3),
-    );
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..repeat(reverse: true);
-    _startTimer();
-    _startPolling();
-  }
-
-  void _startPolling() {
-    // Initial fetch handled by BlocProvider
-    _pollingTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
-      if (mounted) {
-        context.read<OrderBloc>().add(
-          LoadOrderTimeline(orderId: widget.orderId),
-        );
-      }
-    });
-  }
-
-  void _startTimer() {
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (mounted) {
-        setState(() {
-          _elapsed = DateTime.now().difference(_startTime);
-        });
-      }
-    });
+    _activeOrders =
+        widget.activeOrderCubit ?? getItInjector<ActiveOrderCubit>();
+    _confetti = _GoldConfetti();
   }
 
   @override
   void dispose() {
-    _pollingTimer?.cancel();
-    _timer?.cancel();
-    _confettiController.dispose();
-    _pulseController.dispose();
+    _elapsedTimer?.cancel();
+    _elapsed.dispose();
+    _confetti.dispose();
     super.dispose();
   }
 
-  void _handleStatusChange(OrderStatus newStatus) {
-    if (newStatus == _currentStatus) return;
+  void _onOrderLoaded(OrderModel order) {
+    _order = order;
+    final status = OrderStatus.fromString(order.status);
+    _applyStatus(status);
+    if (status.isActive) {
+      // Make this the app-wide live order (WebSocket + shortcut + notices).
+      _activeOrders.trackOrder(order);
+    }
+    _updateElapsed();
+    setState(() {}); // items, payment and totals may have changed
+  }
 
-    setState(() {
-      _currentStatus = newStatus;
-    });
+  void _onLiveStatus(ActiveOrderState state) {
+    final status = state.status;
+    if (state.order?.id != widget.orderId || status == null) return;
+    if (status == _currentStatus) return;
+    _applyStatus(status);
+    // Refresh items, payment and history for the new status.
+    context.read<OrderBloc>().add(LoadOrderTimeline(orderId: widget.orderId));
+  }
 
-    _showStatusNotification(newStatus);
+  void _applyStatus(OrderStatus status) {
+    final previous = _currentStatus;
+    if (previous == status) return;
+    // Ignore stale reads (statuses only move forward).
+    if (previous != null &&
+        (previous.isTerminal || status.rank < previous.rank)) {
+      return;
+    }
+    setState(() => _currentStatus = status);
+    if (previous == null) return; // first load: no celebration
+    if (status == OrderStatus.ready) {
+      _confetti.fire(motion: trackingMotionEnabled(context));
+    }
+    if (status == OrderStatus.completed) _maybeShowEmailPrompt();
+  }
 
-    if (newStatus == OrderStatus.ready && !_firedReady) {
-      _firedReady = true;
-      _confettiController.play();
+  /// Time since the order was placed; frozen once the order is finished.
+  void _updateElapsed() {
+    final order = _order;
+    if (order == null) return;
+    final finished = _currentStatus?.isTerminal ?? false;
+    _elapsedTimer?.cancel();
+    void tick() {
+      final end = finished ? order.updatedAt : DateTime.now();
+      final value = end.difference(order.createdAt);
+      _elapsed.value = value.isNegative ? Duration.zero : value;
+    }
+
+    tick();
+    if (!finished) {
+      _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) => tick());
     }
   }
 
-  void _showStatusNotification(OrderStatus status) {
-    final l10n = AppLocalizations.of(context)!;
-    String message;
-
-    switch (status) {
-      case OrderStatus.confirmed:
-        message = l10n.notification_order_confirmed;
-        break;
-      case OrderStatus.preparing:
-        message = l10n.notification_order_preparing;
-        break;
-      case OrderStatus.ready:
-        message = l10n.notification_order_ready;
-        break;
-      case OrderStatus.completed:
-        message = l10n.order_status_completed;
-        _maybeShowEmailPrompt();
-        break;
-      default:
-        message = _getLocalizedStatusText(status, l10n);
+  void _goBack() {
+    // Checkout replaces the stack (context.go), so there may be nothing to pop.
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(AppRoute.home.path);
     }
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Text(status.emoji, style: const TextStyle(fontSize: 24)),
-            const SizedBox(width: 12),
-            Expanded(child: Text(message)),
-          ],
+  void _goHome() => context.go(AppRoute.home.path);
+
+  void _reload() {
+    context.read<OrderBloc>().add(LoadOrderTimeline(orderId: widget.orderId));
+  }
+
+  void _toast(String title, {String? description, IconData? icon}) {
+    final style = TrackingStyle.of(context);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: style.isDark
+              ? const Color(0xFF141414)
+              : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: style.glassBorder),
+          ),
+          content: Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 18, color: barzGold),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: style.foreground,
+                      ),
+                    ),
+                    if (description != null)
+                      Text(
+                        description,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: style.mutedForeground,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        duration: const Duration(seconds: 3),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: context.dobarColors.labelPrimary.withValues(
-          alpha: 0.9,
-        ),
-      ),
-    );
+      );
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final dobarColors = context.dobarColors;
-    final isReady =
-        _currentStatus == OrderStatus.ready ||
-        _currentStatus == OrderStatus.completed;
+    final style = TrackingStyle.of(context);
+    final status = _currentStatus;
 
-    return BlocProvider(
-      create: (_) =>
-          getItInjector<OrderBloc>()
-            ..add(LoadOrderTimeline(orderId: widget.orderId)),
-      child: BlocListener<OrderBloc, OrderState>(
-        listener: (context, state) {
-          if (state is OrderTimelineLoaded) {
-            _handleStatusChange(OrderStatus.fromString(state.order.status));
-          }
-        },
-        child: Scaffold(
-          body: Stack(
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<OrderBloc, OrderState>(
+          listener: (context, state) {
+            if (state is OrderTimelineLoaded &&
+                state.order.id == widget.orderId) {
+              _onOrderLoaded(state.order);
+            }
+          },
+        ),
+        BlocListener<ActiveOrderCubit, ActiveOrderState>(
+          bloc: _activeOrders,
+          listener: (context, state) => _onLiveStatus(state),
+        ),
+      ],
+      child: Scaffold(
+        backgroundColor: style.isDark ? barzDark : Colors.white,
+        body: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.topCenter,
+              radius: 1.5,
+              colors: style.isDark
+                  ? const [Color(0xFF141414), barzDark]
+                  : const [Color(0xFFFAFAFA), Colors.white],
+            ),
+          ),
+          child: Stack(
             children: [
-              // Ambient gold glow
-              Positioned(
-                top: -100,
-                left: 0,
-                right: 0,
-                child: Container(
-                  height: 400,
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, -0.5),
-                      radius: 1.2,
-                      colors: [
-                        barzGold.withValues(alpha: isReady ? 0.15 : 0.08),
-                        Colors.transparent,
-                      ],
-                    ),
+              _AmbientGlow(isDark: style.isDark),
+              SafeArea(
+                bottom: false,
+                child: BlocBuilder<OrderBloc, OrderState>(
+                  buildWhen: (prev, curr) =>
+                      curr is! OrderLoading || _order == null,
+                  builder: (context, state) {
+                    if (_order == null && state is OrderError) {
+                      return _ErrorView(
+                        onRetry: _reload,
+                        onBack: _goBack,
+                        style: style,
+                        l10n: l10n,
+                      );
+                    }
+                    if (_order == null || status == null) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    return _buildContent(context, l10n, style, status);
+                  },
+                ),
+              ),
+              ..._confetti.widgets(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    AppLocalizations l10n,
+    TrackingStyle style,
+    OrderStatus status,
+  ) {
+    final order = _order!;
+    final wide =
+        MediaQuery.sizeOf(context).width >= kTrackerHorizontalBreakpoint;
+
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 64),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 768),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _TopBar(
+                  elapsed: _elapsed,
+                  style: style,
+                  l10n: l10n,
+                  onBack: _goBack,
+                  live: _LiveDot(
+                    cubit: _activeOrders,
+                    orderId: widget.orderId,
+                    status: status,
+                    l10n: l10n,
                   ),
                 ),
-              ),
-
-              SafeArea(
-                child: CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    // Top Bar
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _IconButton(
-                              icon: LucideIcons.arrow_left,
-                              onPressed: () => context.pop(),
-                              colors: dobarColors,
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: dobarColors.labelPrimary.withValues(
-                                  alpha: 0.05,
-                                ),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.clock,
-                                    size: 14,
-                                    color: barzGold,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '${_elapsed.inMinutes.toString().padLeft(2, '0')}:${(_elapsed.inSeconds % 60).toString().padLeft(2, '0')}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _buildConnectionIndicator(dobarColors),
-                          ],
-                        ),
-                      ),
+                _Hero(
+                  orderId: widget.orderId,
+                  barName: order.barName,
+                  status: status,
+                  style: style,
+                  l10n: l10n,
+                  wide: wide,
+                ).entrance(context, dy: 12),
+                GlassPanel(
+                  elevated: true,
+                  padding: EdgeInsets.all(wide ? 28 : 20),
+                  child: status == OrderStatus.cancelled
+                      ? _CancelledNotice(l10n: l10n)
+                      : DobarProgressTracker(currentStatus: status),
+                ).entrance(context, delay: const Duration(milliseconds: 150)),
+                const SizedBox(height: 24),
+                OrderSummaryCard(
+                  order: order,
+                ).entrance(context, delay: const Duration(milliseconds: 250)),
+                const SizedBox(height: 24),
+                if (status != OrderStatus.cancelled) ...[
+                  VenueTableInfo(
+                    tableNumber:
+                        context.watch<CheckinBloc>().state.tableNumber ?? '—',
+                    onCallWaiter: () => _toast(
+                      l10n.support_on_the_way,
+                      icon: LucideIcons.bell_ring,
                     ),
-
-                    // Hero Header
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 32),
-                        child: Column(
-                          children: [
-                            Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      LucideIcons.glass_water,
-                                      size: 14,
-                                      color: barzGold,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      l10n
-                                          .order_number(widget.orderId)
-                                          .toUpperCase(),
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        letterSpacing: 3,
-                                        fontWeight: FontWeight.bold,
-                                        color: dobarColors.labelPrimary
-                                            .withValues(alpha: 0.4),
-                                      ),
-                                    ),
-                                  ],
-                                )
-                                .animate()
-                                .fadeIn(
-                                  duration: const Duration(milliseconds: 500),
-                                )
-                                .slideY(begin: 0.1),
-                            const SizedBox(height: 12),
-                            const Text(
-                                  'Lapa Lounge Bar',
-                                  style: TextStyle(
-                                    fontSize: 32,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: -0.5,
-                                  ),
-                                )
-                                .animate()
-                                .fadeIn(
-                                  duration: const Duration(milliseconds: 600),
-                                  delay: const Duration(milliseconds: 100),
-                                )
-                                .scale(begin: const Offset(0.95, 0.95)),
-                            const SizedBox(height: 20),
-                            _StatusBadge(
-                                  isReady: isReady,
-                                  colors: dobarColors,
-                                  statusText: _getLocalizedStatusText(
-                                    _currentStatus,
-                                    l10n,
-                                  ),
-                                  pulseController: _pulseController,
-                                )
-                                .animate()
-                                .fadeIn(
-                                  duration: const Duration(milliseconds: 500),
-                                  delay: const Duration(milliseconds: 200),
-                                )
-                                .scale(begin: const Offset(0.9, 0.9)),
-                          ],
-                        ),
-                      ),
+                    onDirections: () => _toast(
+                      l10n.directions_opening,
+                      icon: LucideIcons.map_pin,
                     ),
-
-                    // Tracking Content
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      sliver: SliverList(
-                        delegate: SliverChildListDelegate([
-                          // Progress Tracker Card
-                          _GlassCard(
-                                colors: dobarColors,
-                                child: DobarProgressTracker(
-                                  currentStatus: _currentStatus,
-                                ),
-                              )
-                              .animate()
-                              .fadeIn(
-                                duration: const Duration(milliseconds: 600),
-                                delay: const Duration(milliseconds: 300),
-                              )
-                              .slideY(begin: 0.05),
-
-                          const SizedBox(height: 24),
-
-                          // Order Summary Card
-                          BlocBuilder<OrderBloc, OrderState>(
-                            builder: (context, state) {
-                              if (state is OrderTimelineLoaded) {
-                                return OrderSummaryCard(order: state.order)
-                                    .animate()
-                                    .fadeIn(
-                                      duration: const Duration(
-                                        milliseconds: 600,
-                                      ),
-                                      delay: const Duration(milliseconds: 400),
-                                    )
-                                    .slideY(begin: 0.05);
-                              }
-                              return const SizedBox.shrink();
-                            },
-                          ),
-
-                          const SizedBox(height: 24),
-
-                          // Venue & Table Info
-                          BlocBuilder<SessionBloc, SessionState>(
-                            builder: (context, state) {
-                              final tableNumber =
-                                  context
-                                      .watch<CheckinBloc>()
-                                      .state
-                                      .tableNumber ??
-                                  '—';
-                              return VenueTableInfo(
-                                    tableNumber: tableNumber,
-                                    onCallWaiter: () => _showTopSnackBar(
-                                      context,
-                                      l10n.support_on_the_way,
-                                      LucideIcons.bell_ring,
-                                      context.dobarColors,
-                                    ),
-                                    onDirections: () => _showTopSnackBar(
-                                      context,
-                                      l10n.directions_opening,
-                                      LucideIcons.map_pin,
-                                      context.dobarColors,
-                                    ),
-                                  )
-                                  .animate()
-                                  .fadeIn(
-                                    duration: const Duration(milliseconds: 600),
-                                    delay: const Duration(milliseconds: 500),
-                                  )
-                                  .slideY(begin: 0.05);
-                            },
-                          ),
-
-                          const SizedBox(height: 40),
-
-                          // Footer Actions
-                          _FooterActions(
-                            colors: dobarColors,
-                            onBack: () => context.pop(),
-                            l10n: l10n,
-                          ),
-                          const SizedBox(height: 60),
-                        ]),
-                      ),
-                    ),
-                  ],
+                  ).entrance(context, delay: const Duration(milliseconds: 350)),
+                  const SizedBox(height: 32),
+                ],
+                _Footer(
+                  style: style,
+                  l10n: l10n,
+                  onHome: _goHome,
+                  onHelp: () => _toast(
+                    l10n.support_on_the_way,
+                    description: l10n.order_support_description,
+                  ),
+                ).entrance(
+                  context,
+                  delay: const Duration(milliseconds: 450),
+                  dy: 0,
                 ),
-              ),
-
-              // Confetti
-              Align(
-                alignment: Alignment.topCenter,
-                child: ConfettiWidget(
-                  confettiController: _confettiController,
-                  blastDirectionality: BlastDirectionality.explosive,
-                  shouldLoop: false,
-                  colors: const [barzGold, Colors.yellow, Colors.orange],
-                  gravity: 0.1,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -453,155 +384,250 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
       },
     );
   }
-
-  Widget _buildConnectionIndicator(DobarColors colors) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: colors.labelPrimary.withValues(alpha: 0.05),
-        shape: BoxShape.circle,
-      ),
-      child: Center(
-        child: Container(
-          width: 8,
-          height: 8,
-          decoration: const BoxDecoration(
-            color: pixGreen,
-            shape: BoxShape.circle,
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _getLocalizedStatusText(OrderStatus status, AppLocalizations l10n) {
-    switch (status) {
-      case OrderStatus.ready:
-        return l10n.notification_order_ready;
-      case OrderStatus.completed:
-        return l10n.order_status_completed;
-      case OrderStatus.preparing:
-        return l10n.notification_order_preparing;
-      case OrderStatus.confirmed:
-        return l10n.notification_order_confirmed;
-      default:
-        return l10n.order_status_pending;
-    }
-  }
-
-  void _showTopSnackBar(
-    BuildContext context,
-    String title,
-    IconData icon,
-    DobarColors colors,
-  ) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(icon, color: Colors.white, size: 18),
-            const SizedBox(width: 12),
-            Text(title),
-          ],
-        ),
-        backgroundColor: barzDark,
-        behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.only(
-          bottom: MediaQuery.of(context).size.height - 100,
-          left: 20,
-          right: 20,
-        ),
-      ),
-    );
-  }
 }
 
-class _IconButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onPressed;
-  final DobarColors colors;
+/// Gold haze over the top of the screen: an ellipse 600×300 centred just
+/// above the viewport.
+class _AmbientGlow extends StatelessWidget {
+  final bool isDark;
 
-  const _IconButton({
-    required this.icon,
-    required this.onPressed,
-    required this.colors,
-  });
+  const _AmbientGlow({required this.isDark});
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: colors.labelPrimary.withValues(alpha: 0.05),
-          shape: BoxShape.circle,
-        ),
-        child: Center(child: Icon(icon, size: 18)),
-      ),
-    );
-  }
-}
-
-class _StatusBadge extends StatelessWidget {
-  final bool isReady;
-  final DobarColors colors;
-  final String statusText;
-  final AnimationController pulseController;
-
-  const _StatusBadge({
-    required this.isReady,
-    required this.colors,
-    required this.statusText,
-    required this.pulseController,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final statusColor = isReady ? pixGreen : barzGold;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: colors.labelPrimary.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: colors.labelPrimary.withValues(alpha: 0.1)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedBuilder(
-            animation: pulseController,
-            builder: (context, child) {
-              return Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusColor.withValues(
-                    alpha: 0.4 + (pulseController.value * 0.6),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: statusColor.withValues(alpha: 0.2),
-                      blurRadius: 4 + (pulseController.value * 8),
-                      spreadRadius: pulseController.value * 2,
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: 420,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: isDark ? 0.6 : 0.4,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topCenter,
+              minWidth: 600,
+              maxWidth: 600,
+              minHeight: 600,
+              maxHeight: 600,
+              child: Transform.translate(
+                offset: const Offset(0, -342), // centre at 10% above the top
+                child: Transform.scale(
+                  scaleX: 2,
+                  child: Container(
+                    width: 600,
+                    height: 600,
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        radius: 0.5,
+                        colors: [
+                          barzGold.withValues(alpha: 0.25),
+                          barzGold.withValues(alpha: 0),
+                        ],
+                        stops: const [0, 0.7],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              ),
+            ),
           ),
-          const SizedBox(width: 10),
-          Text(
-            statusText.toUpperCase(),
-            style: TextStyle(
-              color: statusColor,
-              fontWeight: FontWeight.w900,
-              fontSize: 10,
-              letterSpacing: 2,
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  final ValueListenable<Duration> elapsed;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+  final VoidCallback onBack;
+  final Widget live;
+
+  const _TopBar({
+    required this.elapsed,
+    required this.style,
+    required this.l10n,
+    required this.onBack,
+    required this.live,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 24, bottom: 16),
+      child: Row(
+        children: [
+          _GlassIconButton(
+            icon: LucideIcons.arrow_left,
+            label: l10n.back,
+            onTap: onBack,
+            style: style,
+          ),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(LucideIcons.clock, size: 14, color: barzGold),
+                const SizedBox(width: 8),
+                ValueListenableBuilder<Duration>(
+                  valueListenable: elapsed,
+                  builder: (context, value, _) {
+                    final hours = value.inHours;
+                    final mm = (value.inMinutes % 60).toString().padLeft(
+                      2,
+                      '0',
+                    );
+                    final ss = (value.inSeconds % 60).toString().padLeft(
+                      2,
+                      '0',
+                    );
+                    return Text(
+                      hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss',
+                      style: TrackingStyle.display(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: style.mutedForeground,
+                      ).copyWith(letterSpacing: 3),
+                    );
+                  },
+                ),
+                live,
+              ],
+            ),
+          ),
+          _GlassIconButton(
+            icon: style.isDark ? LucideIcons.sun : LucideIcons.moon,
+            iconColor: style.isDark ? barzGold : style.foreground,
+            label: l10n.order_toggle_theme,
+            onTap: () => getItInjector<ThemeCubit>().toggleTheme(),
+            style: style,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small amber ping next to the timer while live updates are down (the
+/// status is then polled). Nothing is shown while the socket is healthy.
+class _LiveDot extends StatelessWidget {
+  final ActiveOrderCubit cubit;
+  final int orderId;
+  final OrderStatus status;
+  final AppLocalizations l10n;
+
+  const _LiveDot({
+    required this.cubit,
+    required this.orderId,
+    required this.status,
+    required this.l10n,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<ActiveOrderCubit, ActiveOrderState>(
+      bloc: cubit,
+      buildWhen: (prev, curr) =>
+          prev.isLive != curr.isLive || prev.order?.id != curr.order?.id,
+      builder: (context, state) {
+        final tracked = state.order?.id == orderId;
+        if (status.isTerminal || !tracked || state.isLive) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Tooltip(
+            message: l10n.order_reconnecting,
+            child: Semantics(
+              label: l10n.order_reconnecting,
+              child: const PingDot(color: warningOrange, size: 6),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Hero extends StatelessWidget {
+  final int orderId;
+  final String? barName;
+  final OrderStatus status;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+  final bool wide;
+
+  const _Hero({
+    required this.orderId,
+    required this.barName,
+    required this.status,
+    required this.style,
+    required this.l10n,
+    required this.wide,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final name = (barName ?? '').trim();
+    final split = name.lastIndexOf(' ');
+    final lead = split > 0 ? '${name.substring(0, split)} ' : '';
+    final last = split > 0 ? name.substring(split + 1) : name;
+    final titleStyle = TrackingStyle.display(
+      fontSize: wide ? 48 : 36,
+      fontWeight: FontWeight.bold,
+      color: style.foreground,
+      height: 1.1,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 32),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(LucideIcons.glass_water, size: 14, color: barzGold),
+              const SizedBox(width: 8),
+              Text(
+                l10n.order_number(orderId).toUpperCase(),
+                style: style.caption(tracking: 0.3),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (name.isNotEmpty)
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: lead),
+                  TextSpan(
+                    text: last,
+                    style: const TextStyle(color: barzGold),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+              style: titleStyle,
+            ),
+          const SizedBox(height: 20),
+          AnimatedSwitcher(
+            duration: trackingMotionEnabled(context)
+                ? const Duration(milliseconds: 300)
+                : Duration.zero,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween(begin: 0.9, end: 1.0).animate(animation),
+                child: child,
+              ),
+            ),
+            child: _StatusPill(
+              key: ValueKey('status_pill_${status.name}'),
+              status: status,
+              style: style,
+              l10n: l10n,
             ),
           ),
         ],
@@ -610,42 +636,118 @@ class _StatusBadge extends StatelessWidget {
   }
 }
 
-class _GlassCard extends StatelessWidget {
-  final Widget child;
-  final DobarColors colors;
+class _StatusPill extends StatelessWidget {
+  final OrderStatus status;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
 
-  const _GlassCard({required this.child, required this.colors});
+  const _StatusPill({
+    super.key,
+    required this.status,
+    required this.style,
+    required this.l10n,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: colors.labelPrimary.withValues(alpha: 0.02),
-        borderRadius: BorderRadius.circular(32),
-        border: Border.all(color: colors.labelPrimary.withValues(alpha: 0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: colors.labelPrimary.withValues(alpha: 0.05),
-            blurRadius: 30,
-            offset: const Offset(0, 10),
-          ),
-        ],
+    final (label, color) = switch (status) {
+      OrderStatus.pending => (l10n.order_status_pending, barzGold),
+      OrderStatus.confirmed ||
+      OrderStatus.preparing => (l10n.order_pill_preparing, barzGold),
+      OrderStatus.ready => (l10n.order_pill_ready, style.success),
+      OrderStatus.completed => (orderStatusLabel(l10n, status), style.success),
+      OrderStatus.cancelled => (orderStatusLabel(l10n, status), errorRed),
+    };
+    return Semantics(
+      liveRegion: true,
+      label: label,
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: style.glass,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: style.glassBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PingDot(color: color),
+            const SizedBox(width: 10),
+            Text(
+              label.toUpperCase(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2.4,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
-      child: child,
     );
   }
 }
 
-class _FooterActions extends StatelessWidget {
-  final DobarColors colors;
-  final VoidCallback onBack;
-  final AppLocalizations l10n;
+class _GlassIconButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final TrackingStyle style;
+  final Color? iconColor;
 
-  const _FooterActions({
-    required this.colors,
-    required this.onBack,
+  const _GlassIconButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.style,
+    this.iconColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            child: Ink(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: style.glass,
+                shape: BoxShape.circle,
+                border: Border.all(color: style.glassBorder),
+              ),
+              child: Icon(icon, size: 16, color: iconColor ?? style.foreground),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+  final VoidCallback onHome;
+  final VoidCallback onHelp;
+
+  const _Footer({
+    required this.style,
     required this.l10n,
+    required this.onHome,
+    required this.onHelp,
   });
 
   @override
@@ -653,24 +755,212 @@ class _FooterActions extends StatelessWidget {
     return Column(
       children: [
         TextButton.icon(
-          onPressed: onBack,
+          onPressed: onHome,
           icon: const Icon(LucideIcons.arrow_left, size: 16),
-          label: Text(l10n.back),
-          style: TextButton.styleFrom(
-            foregroundColor: colors.labelPrimary.withValues(alpha: 0.5),
+          label: Text(l10n.order_back_home),
+          style: ButtonStyle(
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) =>
+                  states.contains(WidgetState.hovered) ||
+                      states.contains(WidgetState.focused)
+                  ? style.foreground
+                  : style.mutedForeground,
+            ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         TextButton.icon(
-          onPressed: () {},
-          icon: const Icon(LucideIcons.info, size: 16),
-          label: Text(l10n.help),
-          style: TextButton.styleFrom(
-            foregroundColor: colors.labelPrimary.withValues(alpha: 0.3),
-            textStyle: const TextStyle(fontSize: 12),
+          onPressed: onHelp,
+          icon: const Icon(LucideIcons.circle_question_mark, size: 14),
+          label: Text(l10n.order_need_help),
+          style: ButtonStyle(
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+            textStyle: WidgetStatePropertyAll(
+              Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 12),
+            ),
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) =>
+                  states.contains(WidgetState.hovered) ||
+                      states.contains(WidgetState.focused)
+                  ? barzGold
+                  : style.mutedForeground.withValues(alpha: 0.7),
+            ),
           ),
         ),
       ],
     );
+  }
+}
+
+class _CancelledNotice extends StatelessWidget {
+  final AppLocalizations l10n;
+
+  const _CancelledNotice({required this.l10n});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: errorRed.withValues(alpha: 0.12),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(LucideIcons.circle_x, color: errorRed),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Text(
+            l10n.order_cancelled_title,
+            style: TrackingStyle.display(
+              fontSize: 16,
+              color: TrackingStyle.of(context).foreground,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ErrorView extends StatelessWidget {
+  final VoidCallback onRetry;
+  final VoidCallback onBack;
+  final TrackingStyle style;
+  final AppLocalizations l10n;
+
+  const _ErrorView({
+    required this.onRetry,
+    required this.onBack,
+    required this.style,
+    required this.l10n,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              LucideIcons.circle_alert,
+              size: 40,
+              color: style.mutedForeground,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              l10n.error_generic,
+              textAlign: TextAlign.center,
+              style: TrackingStyle.display(color: style.foreground),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(onPressed: onRetry, child: Text(l10n.retry)),
+            TextButton(onPressed: onBack, child: Text(l10n.back)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Gold stars and dots from the left, right, then centre (200 ms later),
+/// with a short haptic pattern. Visuals are skipped under reduced motion.
+class _GoldConfetti {
+  static const _colors = [
+    Color(0xFFFFDE59),
+    Color(0xFFFFE98A),
+    Color(0xFFFFFFFF),
+    Color(0xFFFFC700),
+  ];
+
+  final _left = ConfettiController(duration: const Duration(milliseconds: 60));
+  final _right = ConfettiController(duration: const Duration(milliseconds: 60));
+  final _center = ConfettiController(
+    duration: const Duration(milliseconds: 60),
+  );
+  Timer? _delayed;
+
+  void fire({required bool motion}) {
+    if (motion) {
+      _left.play();
+      _right.play();
+      _delayed?.cancel();
+      _delayed = Timer(const Duration(milliseconds: 200), _center.play);
+    }
+    unawaited(_haptics());
+  }
+
+  Future<void> _haptics() async {
+    // Mirrors navigator.vibrate([30, 40, 30, 40, 80]).
+    await HapticFeedback.lightImpact();
+    await Future.delayed(const Duration(milliseconds: 70));
+    await HapticFeedback.lightImpact();
+    await Future.delayed(const Duration(milliseconds: 70));
+    await HapticFeedback.heavyImpact();
+  }
+
+  void dispose() {
+    _delayed?.cancel();
+    _left.dispose();
+    _right.dispose();
+    _center.dispose();
+  }
+
+  List<Widget> widgets() => [
+    _burst(_left, const Alignment(-0.6, -0.4)),
+    _burst(_right, const Alignment(0.6, -0.4)),
+    _burst(_center, const Alignment(0, -0.5)),
+  ];
+
+  Widget _burst(ConfettiController controller, Alignment origin) {
+    return Align(
+      alignment: origin,
+      child: ConfettiWidget(
+        confettiController: controller,
+        blastDirectionality: BlastDirectionality.explosive,
+        shouldLoop: false,
+        emissionFrequency: 1,
+        numberOfParticles: 22,
+        maxBlastForce: 28,
+        minBlastForce: 10,
+        gravity: 0.25,
+        particleDrag: 0.06,
+        minimumSize: const Size(8, 8),
+        maximumSize: const Size(14, 14),
+        colors: _colors,
+        createParticlePath: _particle,
+      ),
+    );
+  }
+
+  static int _shape = 0;
+
+  /// Alternates five-point stars and circles (40 : 25 in the prototype).
+  static Path _particle(Size size) {
+    _shape = (_shape + 1) % 8;
+    if (_shape >= 5) {
+      return Path()..addOval(Rect.fromLTWH(0, 0, size.width, size.height));
+    }
+    final path = Path();
+    final outer = size.width / 2;
+    final inner = outer / 2.5;
+    const points = 5;
+    for (var i = 0; i < points * 2; i++) {
+      final radius = i.isEven ? outer : inner;
+      final angle = (math.pi / points) * i - math.pi / 2;
+      final point = Offset(
+        outer + radius * math.cos(angle),
+        outer + radius * math.sin(angle),
+      );
+      i == 0
+          ? path.moveTo(point.dx, point.dy)
+          : path.lineTo(point.dx, point.dy);
+    }
+    return path..close();
   }
 }

@@ -9,7 +9,7 @@ source_requirements: ["MVP-C11-01", "MVP-C11-02", "LAUNCH-C11-01"]
 planning_role: "cross-repo-planner"
 implementation_roles: ["frontend", "backend"]
 skills: ["dobar-spec", "dobar-frontend", "dobar-backend"]
-delivery_status: "ready"
+delivery_status: "in_progress"
 verification_status: "unverified"
 checks: ["foundation", "product-e2e", "native-device"]
 ---
@@ -22,16 +22,17 @@ Deliver the customer order tracking journey for the Belo Horizonte MVP. Customer
 
 ## Current implementation evidence and gaps
 
-OrderTrackingPage includes 30-second polling and a local elapsed timer; status handling still references confirmed while cashier constants use pending/preparing/ready/completed. Backend offers timeline and live-order routes.
+Implemented 2026-12-14 (local checks only; not deployed, no product E2E or device runs):
 
-Unify user-visible state mapping and prove event subscription, reconnect and authenticated order visibility. Do not remove legacy wire values without a compatibility mapping.
+- Tracking page uses the route's `OrderBloc` (the old page polled a different bloc instance, so updates never rendered) and derives elapsed time from `created_at`; back returns Home when checkout replaced the stack. Venue name comes from the timeline's additive `bar_name`. Cancelled orders show a cancelled notice instead of a completed tracker.
+- Live updates: app-wide [ActiveOrderCubit](../../fe/lib/features/orders/presentation/cubit/active_order_cubit.dart) subscribes to `WS /ws/orders/{id}/status`, polls `GET /orders/{id}` while disconnected, re-reads on reconnect and app resume, and ignores stale/backward statuses. [ActiveOrderHost](../../fe/lib/features/orders/presentation/widgets/active_order_host.dart) announces each change on any screen; the Home [shortcut](../../fe/lib/features/orders/presentation/widgets/active_order_banner.dart) reopens the in-progress order. Pushes navigate only when tapped.
+- Backend: `order_worker` (stream `orders:events` → customer socket + FCM) was never started; it now runs in the API lifespan, starts new consumer groups at `$` and skips events older than 10 minutes. `order_status_history.timestamp` was always NULL (the `databases` library ignores Python-side defaults), which crashed the timeline parse; writers set it and migration `dob_97` backfills it.
+- Backend timestamps are naive UTC without an offset; FE parses them as UTC ([api_date_time](../../fe/lib/core/utils/api_date_time.dart)), which also fixes negative/3h-shifted ages on the cashier and dashboard.
+- Status mapping: `pending` and `confirmed` share the first stage ("Ordered"); legacy `done`/`delivered`/`served` read as completed (C11-AC03).
+- UI follows the Lovable export [bar-track-live@6ad0e1f](https://github.com/bl4ckcode/bar-track-live) (glass cards, horizontal tracker from 768 px / vertical timeline below, gold shimmer and pulse, status pill, receipt with real items and payment state, table/call waiter/directions, gold confetti + haptics on Ready, light/dark toggle, reduced motion honoured). The demo auto-advance button is not ported; Call waiter and Directions keep their existing toast-only behaviour.
+- Payment: a succeeded charge (sync result or webhook) moves `pending` → `confirmed`; the DPE Pagar.me webhook accepts dashboard Basic auth and re-reads the order/charge before forwarding.
 
-Observed source references (inspection only; no runtime or E2E validation):
-
-- [fe/lib/features/orders/presentation/pages/order_tracking_page.dart](../../fe/lib/features/orders/presentation/pages/order_tracking_page.dart)
-- [fe/lib/core/services/websocket/order_tracking_service.dart](../../fe/lib/core/services/websocket/order_tracking_service.dart)
-- [fe/lib/ui/business/cashier_page.dart](../../fe/lib/ui/business/cashier_page.dart)
-- [be/app/bars_and_restaurants/routes/orders.py](../../be/app/bars_and_restaurants/routes/orders.py)
+Gaps: the receipt shows paid/pending/failed payment but no card brand or last digits (the timeline does not expose them); Call waiter/Directions do not call staff or open maps; the Pagar.me dashboard webhook is not configured yet and no sandbox delivery was received. Evidence: [FE tests](../../fe/test/features/orders), [BE payment webhook tests](../../be/tests/test_payment_webhooks.py), [DPE webhook tests](../../dpe/tests/test_webhooks.py), [BE worker tests](../../be/tests/test_order_queue_worker.py), [status tests](../../be/tests/test_order_status_updates.py).
 
 ## Contracts and compatibility
 

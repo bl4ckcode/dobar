@@ -158,6 +158,24 @@ class TestStoneSdkTransport(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("supersecretvalue", line)
         self.assertNotIn("oops", line)
 
+    async def test_get_order_rereads_provider_state_for_webhooks(self):
+        body = {
+            **PIX_ORDER,
+            "status": "paid",
+            "metadata": {"order_id": "42", "dpe_payment_id": "pay_1"},
+            "charges": [{**PIX_ORDER["charges"][0], "status": "paid"}],
+        }
+        transport = _Transport(200, body)
+        with _stub(transport):
+            result = await self._gateway("sk_test_abc").get_order("or_1")
+        self.assertEqual(transport.calls[0]["method"], "GET")
+        self.assertTrue(transport.calls[0]["url"].endswith("/orders/or_1"))
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["order_code"], "42")
+        self.assertEqual(result["amount"], 1000)
+        self.assertEqual(result["charge_ids"], ["ch_1"])
+        self.assertEqual(result["metadata"], {"order_id": "42", "dpe_payment_id": "pay_1"})
+
     async def test_pix_response_dates_are_native_datetimes(self):
         # The SDK returns RFC3339DateTime wrappers; the DPE response model needs datetimes.
         from datetime import datetime

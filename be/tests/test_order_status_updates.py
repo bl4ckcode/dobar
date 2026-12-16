@@ -216,6 +216,8 @@ async def test_general_route_allows_order_process_at_the_orders_bar(client, db, 
     assert (await order_row(db, oid))["status"] == "confirmed"
     [h] = await history(db, oid)
     assert (h["status"], h["updated_by_user_id"], h["notes"]) == ("confirmed", user_id, "on it")
+    # The timeline exposes this; a NULL here crashed the customer tracking page.
+    assert h["timestamp"] is not None
     assert published == [{"order_id": oid, "bar_id": BAR_A,
                           "old_status": "pending", "new_status": "confirmed"}]
 

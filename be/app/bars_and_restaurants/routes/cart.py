@@ -465,7 +465,9 @@ async def checkout(
                     "order_id": order_id,
                     "status": "pending",
                     "updated_by_user_id": current_user.id,
-                    "notes": "Order created"
+                    "notes": "Order created",
+                    # Explicit: `databases` does not apply SQLAlchemy Python-side defaults.
+                    "timestamp": datetime.utcnow(),
                 }
                 await database.execute(OrderStatusHistoryModel.__table__.insert().values(**history_data))
                 

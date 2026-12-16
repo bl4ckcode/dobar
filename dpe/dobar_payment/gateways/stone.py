@@ -130,6 +130,16 @@ def _pix_default_expires_in() -> int:
     return value if 60 <= value <= 86400 else PIX_DEFAULT_EXPIRES_IN
 
 
+def _plain(value: Any) -> Any:
+    """SDK models use APIHelper.SKIP for absent fields; treat it as None."""
+    return None if value is None or value is APIHelper.SKIP else value
+
+
+def _plain_dict(value: Any) -> Dict[str, Any]:
+    value = _plain(value)
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _sdk_datetime(value: Any) -> Any:
     """Unwrap the SDK's RFC3339DateTime/CustomDate into a native datetime.
 
@@ -723,7 +733,35 @@ class StonePaymentGateway(PaymentGateway):
         try:
             response = await self._run_sync(self._client.charges.get_charge, charge_id)
             method = getattr(response, "payment_method", "unknown")
-            return self._normalize_charge(response, method)
+            result = self._normalize_charge(response, method)
+            order = getattr(response, "order", None)
+            result["order_id"] = _plain(getattr(order, "id", None))
+            result["order_code"] = _plain(getattr(order, "code", None)) or _plain(
+                getattr(response, "code", None)
+            )
+            result["metadata"] = {
+                **_plain_dict(getattr(order, "metadata", None)),
+                **_plain_dict(getattr(response, "metadata", None)),
+            }
+            return result
+        except APIException as e:
+            return self._provider_error(e)
+        except Exception as e:
+            _logger.error("PagarMe request failed (%s)", type(e).__name__)
+            return self._error("PagarMe request failed", error_code="GATEWAY_ERROR")
+
+    async def get_order(self, order_id: str, **kwargs) -> Dict[str, Any]:
+        """Re-read a Core v5 order (``or_...``): the source of truth for webhooks."""
+        if not self._configured or not self._client:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        try:
+            response = await self._run_sync(self._client.orders.get_order, order_id)
+            charges = getattr(response, "charges", None) or []
+            method = getattr(charges[0], "payment_method", "unknown") if charges else "unknown"
+            result = self._normalize_order(response, method)
+            result["metadata"] = _plain_dict(getattr(response, "metadata", None))
+            result["charge_ids"] = [c.id for c in charges if _plain(getattr(c, "id", None))]
+            return result
         except APIException as e:
             return self._provider_error(e)
         except Exception as e:

@@ -1610,5 +1610,52 @@
   "vp_settingsSection": "Payments",
   "@vp_settingsSection": {
     "description": "Venue Mercado Pago connection (spec M01)"
+  },
+  "notification_order_cancelled": "Your order was cancelled",
+  "notification_order_completed": "Your order was delivered. Enjoy!",
+  "order_view": "View",
+  "active_order_tap_to_track": "Tap to track your order",
+  "order_stage_ordered": "Ordered",
+  "order_stage_ordered_sub": "Confirmed",
+  "order_stage_preparing": "Preparing",
+  "order_stage_preparing_sub": "Crafting your order",
+  "order_stage_ready": "Ready",
+  "order_stage_ready_sub": "At the counter",
+  "order_stage_served": "Served",
+  "order_stage_served_sub": "Enjoy!",
+  "order_live_updates": "Live updates",
+  "order_reconnecting": "Reconnecting…",
+  "order_cancelled_title": "This order was cancelled",
+  "order_stage_now": "NOW",
+  "order_pill_preparing": "In preparation",
+  "order_pill_ready": "Ready for pickup",
+  "order_your_order": "Your order",
+  "order_receipt": "Receipt",
+  "order_paid_via": "Paid via {method}",
+  "order_payment_pending": "Payment pending",
+  "order_payment_failed": "Payment failed",
+  "order_method_card": "card",
+  "order_item_unit_price": "{price} each",
+  "order_table": "Table",
+  "order_call_waiter": "Call waiter",
+  "order_directions": "Directions",
+  "order_back_home": "Back to home",
+  "order_need_help": "Need help?",
+  "order_support_description": "We'll get back to you shortly.",
+  "order_ready_description": "Head to the counter or wait for the waiter.",
+  "order_toggle_theme": "Toggle theme",
+  "@order_paid_via": {
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
+  "@order_item_unit_price": {
+    "placeholders": {
+      "price": {
+        "type": "String"
+      }
+    }
   }
 }

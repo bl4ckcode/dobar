@@ -1,3 +1,5 @@
+import 'package:barz/core/utils/api_date_time.dart';
+
 class OrderItemModel {
   final int id;
   final int orderId;
@@ -50,6 +52,7 @@ class OrderModel {
   final String status;
   final String orderType;
   final String paymentMethod;
+  final String? paymentStatus;
   final double subtotal;
   final double tax;
   final double tip;
@@ -70,6 +73,7 @@ class OrderModel {
     required this.status,
     required this.orderType,
     required this.paymentMethod,
+    this.paymentStatus,
     required this.subtotal,
     required this.tax,
     required this.tip,
@@ -92,6 +96,7 @@ class OrderModel {
       status: json['status'],
       orderType: json['order_type'],
       paymentMethod: json['payment_method'],
+      paymentStatus: json['payment_status'] as String?,
       subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
       tax: (json['tax'] as num?)?.toDouble() ?? 0.0,
       tip: (json['tip'] as num?)?.toDouble() ?? 0.0,
@@ -103,13 +108,15 @@ class OrderModel {
               ?.map((e) => OrderItemModel.fromJson(e))
               .toList() ??
           [],
-      createdAt: DateTime.parse(json['created_at']),
-      updatedAt: DateTime.parse(json['updated_at']),
-      estimatedReadyTime: json['estimated_ready_time'] != null
-          ? DateTime.parse(json['estimated_ready_time'])
-          : null,
+      createdAt: parseApiDateTime(json['created_at']),
+      updatedAt: parseApiDateTime(json['updated_at']),
+      estimatedReadyTime: tryParseApiDateTime(json['estimated_ready_time']),
+      // Malformed entries are skipped: history is informational and must
+      // never prevent the order itself from loading.
       statusHistory: (json['status_history'] as List<dynamic>?)
-          ?.map((e) => StatusHistory.fromJson(e))
+          ?.whereType<Map<String, dynamic>>()
+          .map(StatusHistory.tryFromJson)
+          .whereType<StatusHistory>()
           .toList(),
     );
   }
@@ -123,6 +130,7 @@ class OrderModel {
       'status': status,
       'order_type': orderType,
       'payment_method': paymentMethod,
+      'payment_status': paymentStatus,
       'subtotal': subtotal,
       'tax': tax,
       'tip': tip,
@@ -130,23 +138,28 @@ class OrderModel {
       'discount': discount,
       'total_price': totalPrice,
       'items': items.map((e) => e.toJson()).toList(),
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
-      'estimated_ready_time': estimatedReadyTime?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+      'estimated_ready_time': estimatedReadyTime?.toUtc().toIso8601String(),
     };
   }
 }
 
 class StatusHistory {
   final String status;
-  final DateTime timestamp;
 
-  StatusHistory({required this.status, required this.timestamp});
+  /// Null for rows written before the backend stored transition times.
+  final DateTime? timestamp;
 
-  factory StatusHistory.fromJson(Map<String, dynamic> json) {
+  StatusHistory({required this.status, this.timestamp});
+
+  /// Returns null when the entry has no status.
+  static StatusHistory? tryFromJson(Map<String, dynamic> json) {
+    final status = json['status'];
+    if (status is! String || status.isEmpty) return null;
     return StatusHistory(
-      status: json['status'],
-      timestamp: DateTime.parse(json['timestamp']),
+      status: status,
+      timestamp: tryParseApiDateTime(json['timestamp']),
     );
   }
 }

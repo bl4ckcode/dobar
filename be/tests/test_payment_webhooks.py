@@ -138,3 +138,43 @@ async def test_webhook_payment_failed(client: AsyncClient, test_user, test_bar):
     assert updated_order["payment_status"] == "failed"
     assert updated_order["payment_id"] == "pay_fail_test"
     assert updated_order["status"] == "pending"  # Should remain pending
+
+
+async def test_webhook_confirms_order_already_paid_by_sync_charge(client: AsyncClient, test_user, test_bar):
+    # A synchronous card charge leaves the order paid but still pending.
+    order_id = await database.execute(OrderModel.__table__.insert().values(
+        user_id=test_user.id,
+        bar_id=test_bar.id,
+        status="pending",
+        payment_status="paid",
+        payment_id="pay_sync",
+        total_price=50.0,
+    ))
+    payload = {
+        "event": "order.paid",
+        "payment_id": "pay_sync",
+        "order_id": str(order_id),
+        "status": "succeeded",
+    }
+    headers = {"X-Service-Auth": DPE_SERVICE_SECRET}
+
+    first = await client.post("/payments/webhook", json=payload, headers=headers)
+    assert first.status_code == 200
+    assert first.json() == {"status": "processed", "payment_status": "paid"}
+
+    # order.paid and charge.paid both arrive for one payment.
+    second = await client.post(
+        "/payments/webhook", json={**payload, "event": "charge.paid"}, headers=headers
+    )
+    assert second.json() == {"status": "ignored", "reason": "already_processed"}
+
+    order = await database.fetch_one(OrderModel.__table__.select().where(OrderModel.id == order_id))
+    assert order["status"] == "confirmed"
+    history = await database.fetch_all(
+        OrderStatusHistoryModel.__table__.select().where(
+            OrderStatusHistoryModel.order_id == order_id,
+            OrderStatusHistoryModel.status == "confirmed",
+        )
+    )
+    assert len(history) == 1
+    assert history[0]["timestamp"] is not None

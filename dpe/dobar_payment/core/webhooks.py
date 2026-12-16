@@ -25,6 +25,7 @@ from typing import Dict, Any, Optional, Union
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 from enum import Enum
+import base64
 import hashlib
 import hmac
 import time
@@ -251,56 +252,79 @@ class StripeWebhookValidator(WebhookValidator):
 
 class PagarmeWebhookValidator(WebhookValidator):
     """
-    Pagar.me/Stone webhook signature verification.
-    
-    Pagar.me uses HMAC-SHA256 with the request body.
-    Signature header: x-hub-signature
+    Pagar.me Core v5 webhook authentication.
+
+    The v5 docs document no payload signature. The dashboard's
+    "Habilitar autenticação" option sends HTTP Basic credentials, so a delivery
+    is accepted when either:
+    - ``Authorization: Basic`` matches the configured user/password, or
+    - a legacy ``x-hub-signature`` HMAC-SHA256 of the body matches the secret.
+
+    Neither proves the body is current: callers must re-read the order or
+    charge from Pagar.me before acting on it.
     """
-    
+
     GATEWAY_NAME = "stone"
     SIGNATURE_HEADER = "x-hub-signature"
-    
+
+    def __init__(
+        self,
+        secret: Optional[str] = None,
+        tolerance_seconds: int = 300,
+        basic_user: Optional[str] = None,
+        basic_password: Optional[str] = None,
+    ):
+        super().__init__(secret or "", tolerance_seconds)
+        self._basic_user = basic_user or ""
+        self._basic_password = basic_password or ""
+
+    @staticmethod
+    def _header(headers: Dict[str, str], name: str) -> Optional[str]:
+        for key, value in headers.items():
+            if key.lower() == name:
+                return value
+        return None
+
+    def _basic_auth_ok(self, headers: Dict[str, str]) -> bool:
+        if not (self._basic_user and self._basic_password):
+            return False
+        auth = self._header(headers, "authorization") or ""
+        scheme, _, encoded = auth.partition(" ")
+        if scheme.lower() != "basic" or not encoded:
+            return False
+        try:
+            decoded = base64.b64decode(encoded.strip(), validate=True).decode()
+        except (ValueError, UnicodeDecodeError):
+            return False
+        user, sep, password = decoded.partition(":")
+        # Evaluate both comparisons so timing does not reveal which one failed.
+        user_ok = self._constant_time_compare(user, self._basic_user)
+        password_ok = self._constant_time_compare(password, self._basic_password)
+        return bool(sep) and user_ok and password_ok
+
+    def _signature_ok(self, payload: bytes, headers: Dict[str, str]) -> Optional[str]:
+        sig_header = self._header(headers, self.SIGNATURE_HEADER)
+        if not (self._secret and sig_header):
+            return None
+        signature = sig_header[7:] if sig_header.startswith("sha256=") else sig_header
+        expected_sig = hmac.new(self._secret.encode(), payload, hashlib.sha256).hexdigest()
+        return signature if self._constant_time_compare(expected_sig, signature) else None
+
     def verify(
         self,
         payload: bytes,
         headers: Dict[str, str],
     ) -> WebhookPayload:
-        # Get signature header (case-insensitive)
-        sig_header = None
-        for key, value in headers.items():
-            if key.lower() == self.SIGNATURE_HEADER:
-                sig_header = value
-                break
-        
-        if not sig_header:
-            raise WebhookVerificationError(
-                "Missing x-hub-signature header",
-                code="MISSING_SIGNATURE",
-                gateway=self.GATEWAY_NAME,
-            )
-        
-        # Parse signature (format: sha256=xxxxx or just the hex)
-        if sig_header.startswith("sha256="):
-            signature = sig_header[7:]
-        else:
-            signature = sig_header
-        
-        # Compute expected signature
-        expected_sig = hmac.new(
-            self._secret.encode(),
-            payload,
-            hashlib.sha256,
-        ).hexdigest()
-        
-        # Verify signature
-        if not self._constant_time_compare(expected_sig, signature):
-            raise WebhookVerificationError(
-                "Invalid signature",
-                code="SIGNATURE_MISMATCH",
-                gateway=self.GATEWAY_NAME,
-            )
-        
-        # Parse payload
+        signature = None
+        if not self._basic_auth_ok(headers):
+            signature = self._signature_ok(payload, headers)
+            if signature is None:
+                raise WebhookVerificationError(
+                    "Webhook credentials missing or invalid",
+                    code="SIGNATURE_MISMATCH",
+                    gateway=self.GATEWAY_NAME,
+                )
+
         try:
             data = json.loads(payload)
         except json.JSONDecodeError:
@@ -309,20 +333,26 @@ class PagarmeWebhookValidator(WebhookValidator):
                 code="INVALID_PAYLOAD",
                 gateway=self.GATEWAY_NAME,
             )
-        
-        # Extract timestamp from payload or use current time
+        if not isinstance(data, dict):
+            raise WebhookVerificationError(
+                "Invalid JSON payload",
+                code="INVALID_PAYLOAD",
+                gateway=self.GATEWAY_NAME,
+            )
+
         timestamp_str = data.get("created_at") or data.get("timestamp")
-        if timestamp_str:
+        timestamp = datetime.utcnow()
+        if isinstance(timestamp_str, str):
             try:
                 timestamp = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
             except ValueError:
-                timestamp = datetime.utcnow()
-        else:
-            timestamp = datetime.utcnow()
-        
+                pass
+
         return WebhookPayload(
             gateway=self.GATEWAY_NAME,
-            event_type=data.get("type", "unknown"),
+            # Delivered payloads name the event under "type"; the webhook
+            # object in the API reference calls it "event".
+            event_type=data.get("type") or data.get("event") or "unknown",
             event_id=data.get("id", ""),
             timestamp=timestamp,
             data=data.get("data", data),
@@ -444,6 +474,8 @@ class WebhookHandler:
         pagarme_secret: Optional[str] = None,
         paypal_secret: Optional[str] = None,
         tolerance_seconds: int = 300,
+        pagarme_basic_user: Optional[str] = None,
+        pagarme_basic_password: Optional[str] = None,
     ):
         self._validators: Dict[str, WebhookValidator] = {}
         
@@ -452,9 +484,12 @@ class WebhookHandler:
                 stripe_secret, tolerance_seconds
             )
         
-        if pagarme_secret:
+        if pagarme_secret or (pagarme_basic_user and pagarme_basic_password):
             self._validators["stone"] = PagarmeWebhookValidator(
-                pagarme_secret, tolerance_seconds
+                pagarme_secret,
+                tolerance_seconds,
+                basic_user=pagarme_basic_user,
+                basic_password=pagarme_basic_password,
             )
         
         if paypal_secret:

@@ -44,6 +44,7 @@ from .payment.routes import payment_router, pix_router, cards_router, subscripti
 from .payment.order_payments import refund_reconciliation_worker
 from .payment.venue_accounts import venue_account_refresh_worker
 from .payment.venue_account_routes import venue_account_router
+from .order_worker import run_order_worker
 from .payment import close_dpe_client
 from .advertising.routes import advertising_router
 from .bars_and_restaurants.routes.bundles import bundles_router
@@ -103,6 +104,10 @@ async def lifespan(app: FastAPI):
     if os.getenv("TESTING", "false").lower() != "true":
         # Renews venue Mercado Pago credentials before they expire (no-op while the flag is off).
         background_tasks.append(asyncio.create_task(venue_account_refresh_worker()))
+    # Delivers order status changes to customers (WebSocket + push) and new
+    # orders to bars. Without it, published order events are never consumed.
+    if os.getenv("ORDER_WORKER_ENABLED", "true").lower() == "true" and os.getenv("TESTING", "false").lower() != "true":
+        background_tasks.append(asyncio.create_task(run_order_worker()))
     try:
         yield
     finally:

@@ -1,3 +1,5 @@
+import 'package:barz/core/utils/api_date_time.dart';
+
 class DashboardStats {
   final String period;
   final OrderStats orders;
@@ -243,10 +245,8 @@ class RecentOrder {
       itemsCount: json['items_count'] ?? 0,
       tableNumber: json['table_number'],
       customerName: json['customer_name'],
-      createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
-      estimatedReadyAt: json['estimated_ready_at'] != null
-          ? DateTime.tryParse(json['estimated_ready_at'])
-          : null,
+      createdAt: tryParseApiDateTime(json['created_at']) ?? DateTime.now(),
+      estimatedReadyAt: tryParseApiDateTime(json['estimated_ready_at']),
     );
   }
 

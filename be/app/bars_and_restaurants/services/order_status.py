@@ -168,6 +168,9 @@ async def _compare_and_set_status(
                         status=new_status,
                         updated_by_user_id=actor_user_id,
                         notes=notes,
+                        # Explicit: `databases` does not apply SQLAlchemy
+                        # Python-side defaults, so the column default is never used.
+                        timestamp=datetime.utcnow(),
                     )
                 )
         except _StatusChanged:

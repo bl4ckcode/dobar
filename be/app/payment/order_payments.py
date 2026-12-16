@@ -223,7 +223,46 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
     if result.get("status") == "succeeded":
         await settle_order_rewards(db, order)
         await publish_payment(order, "paid")
+        await confirm_paid_order(db, order_id, "card charge")
     return result
+
+
+async def confirm_paid_order(db, order_id, source):
+    """Move a paid order that is still ``pending`` to ``confirmed``.
+
+    Safe to call more than once (sync charge result, ``order.paid`` and
+    ``charge.paid`` webhooks all race for the same order): only the first call
+    that finds ``paid`` + ``pending`` changes anything. Returns True when it
+    moved the order.
+    """
+    from app.bars_and_restaurants.models.cart_models import OrderStatusHistory
+    async with db.transaction():
+        current = await db.fetch_one(
+            Order.__table__.select().where(Order.id == order_id).with_for_update()
+        )
+        if not current or current["payment_status"] != "paid" or current["status"] != "pending":
+            return False
+        now = datetime.utcnow()
+        await db.execute(Order.__table__.update().where(Order.id == order_id).values(
+            status="confirmed", updated_at=now
+        ))
+        await db.execute(OrderStatusHistory.__table__.insert().values(
+            order_id=order_id, status="confirmed", updated_by_user_id=current["user_id"],
+            notes=f"System confirmed paid order ({source})",
+            # Explicit: `databases` does not apply SQLAlchemy Python-side defaults.
+            timestamp=now,
+        ))
+    try:
+        from app.order_queue import OrderQueue
+        await OrderQueue.publish_status_change(
+            order_id=order_id, bar_id=current["bar_id"],
+            old_status="pending", new_status="confirmed",
+        )
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Order %s confirmed but status event failed (%s)", order_id, type(exc).__name__
+        )
+    return True
 
 
 async def settle_order_rewards(db, order):

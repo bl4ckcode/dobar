@@ -15,6 +15,7 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Local
 - Date: 2026-12-14. Scope: [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md) venue Mercado Pago accounts. BE stores each venue's opaque `seller_credential` (never decrypted, logged or returned to clients) in `venue_payment_accounts` (migration `dob_98`) and calls `POST /mercadopago/oauth/authorize-url` (with PKCE challenge), `/exchange` and `/refresh` (storing every refreshed credential; refresh tokens rotate). A refresh worker renews credentials after `refresh_after`; `SELLER_*` errors move the venue to `needs_reconnection`.
 - With `MERCADOPAGO_PURCHASES_ENABLED=true`, `/payments/charge` and `/payments/refund` carry `seller_credential` for connected venues; card methods send `token`, `provider_method_id`, `issuer_id`. With the flag off, requests are byte-for-byte as before.
 - New for DPE: `GET /payments/internal/mercadopago/sellers/{seller_user_id}/credential` (`X-Service-Auth`) → `{seller_credential}` or 404. DPE-forwarded `payment.succeeded|failed|refunded|disputed` events use the existing `/payments/webhook`.
+- Carried forward ([C11](../.specs/mvp-v0.1/C11-order-tracking.md), [S02](../.specs/mvp-v0.1/S02-payment-reconciliation.md)): paid orders confirm once, from the charge result or the webhook.
 - Evidence: [venue account tests](../be/tests/test_venue_payment_accounts.py); full BE suite passes locally (1329). Not deployed.
 
 ## Latest DPE update
