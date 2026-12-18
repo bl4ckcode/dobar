@@ -74,7 +74,7 @@ Customers pay for drinks and food in the app; the money lands in the venue's own
 
 1. **Owner / product:** create the Mercado Pago developer application on Dobar's account, enable `offline_access`, register the redirect URI and webhook, and create sandbox test users (seller and buyer). Answer open question 1 with a sandbox Pix payment.
 2. **Payments (DPE) and backend:** done locally (see evidence above). Remaining: sandbox runs and deployment config.
-3. **Frontend:** connect step and checkout tokenization done locally. Remaining: sandbox card payment from web and a device; decide whether the B02 bank fields stay once Mercado Pago is live; saved cards (open question 5).
+3. **Frontend:** connect step and checkout tokenization done locally. Remaining: sandbox card payment from web and a device; B02 bank fields removed (2026-12-18: Mercado Pago is the only purchase provider); saved cards (open question 5).
 4. **Docs:** update the approved launch decisions in [AGENT_WORKFLOW](../../docs/AGENT_WORKFLOW.md) and root/DPE `AGENTS.md` ("PagarMe handles purchases") at cutover; BE/DPE contract handoff when the routes land.
 
 ## Validation scenarios and evidence
