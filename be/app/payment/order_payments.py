@@ -143,12 +143,31 @@ async def owned_order(db, user_id, order_id, lock=False):
 
 async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_bar_id=None, expected_amount=None, currency="BRL", country="BR"):
     # Saved Mercado Pago cards are venue-bound, so the order's venue is needed first.
-    method = await resolve_payment_method(
-        db, user_id, method, bar_id=(await owned_order(db, user_id, order_id))["bar_id"])
-    customer = await customer_for_payment(db, user_id)
     path = f"/payments/v2/charge/{order_id}"
     client_key = key or f"order-{order_id}"
     key = operation_key(user_id, path, client_key)
+    request_hash = hashlib.sha256(json.dumps(method, sort_keys=True, default=str).encode()).hexdigest()
+    order_row = await owned_order(db, user_id, order_id)
+    try:
+        method = await resolve_payment_method(db, user_id, method, bar_id=order_row["bar_id"])
+    except APIError as exc:
+        if exc.status_code != 404 or not method.get("payment_method_id"):
+            raise
+        # The saved card was removed after a completed charge: replay the recorded
+        # result for the identical request instead of reporting the card missing.
+        cached = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == key))
+        body = (cached["response_body"] if cached else None) or {}
+        previous = body.get("result") or {}
+        if body.get("request_hash") != request_hash or not previous \
+                or previous.get("http_status", 200) >= 500 \
+                or previous.get("error_code") in venue_accounts.SELLER_ERRORS:
+            raise
+        raise_payment_error(previous)
+        result = dict(previous)
+        if order_row["payment_status"] == "paid":
+            result["status"] = "succeeded"
+        return result
+    customer = await customer_for_payment(db, user_id)
     async with db.transaction():
         order = await owned_order(db, user_id, order_id, lock=True)
         if expected_bar_id is not None and expected_bar_id != order["bar_id"]:
@@ -195,7 +214,7 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
         if not cached:
             await db.execute(IdempotencyKey.__table__.insert().values(
                 key=key, user_id=user_id, request_path=path, response_status=202,
-                response_body={"fingerprint": fingerprint, "client_key": client_key},
+                response_body={"fingerprint": fingerprint, "client_key": client_key, "request_hash": request_hash},
                 created_at=datetime.utcnow(), expires_at=datetime.utcnow() + timedelta(days=1)
             ))
     try:
@@ -228,7 +247,7 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
         current = await owned_order(db, user_id, order_id, lock=True)
         await db.execute(IdempotencyKey.__table__.update().where(IdempotencyKey.key == key).values(
             response_status=result.get("http_status", 200),
-            response_body={"fingerprint": fingerprint, "client_key": client_key, "result": result}
+            response_body={"fingerprint": fingerprint, "client_key": client_key, "request_hash": request_hash, "result": result}
         ))
         if current["payment_status"] != "paid":
             payment_status = "paid" if result.get("status") == "succeeded" else (

@@ -11,8 +11,12 @@ customer there (provider_customer_id); the provider holds the card data and the
 backend keeps only brand, last four and expiry. consent_version/consented_at
 record which text the user accepted and when.
 
-Rollback: safe to roll the application back (columns are ignored). A downgrade
-drops the consent record; saved cards would remain at Mercado Pago.
+Rollback: rolling the application back is safe only before any Mercado Pago
+card exists. The previous release treats ``mp:`` references as unusable and its
+delete path removes the local row without deleting the card at the provider, so
+once such cards exist reconcile them (delete at Mercado Pago) before rolling
+back. A schema downgrade also drops the consent record; saved cards would remain
+at Mercado Pago.
 """
 from typing import Sequence, Union
 

@@ -118,79 +118,81 @@ class _CheckoutLocationSheetState extends State<CheckoutLocationSheet> {
           color: colors.surfaceElevated,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: colors.labelSecondary.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              _editing
-                  ? l10n.checkout_location_ask_title
-                  : l10n.checkout_location_confirm_title,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: colors.labelPrimary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _editing || current == null
-                  ? l10n.checkout_location_ask_subtitle
-                  : l10n.checkout_location_confirm_subtitle(_label(current)),
-              textAlign: TextAlign.center,
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 14,
-                color: colors.labelSecondary,
-              ),
-            ),
-            const SizedBox(height: 24),
-            if (_editing) ...[
-              _input(l10n, colors),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colors.labelSecondary.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
+              ),
               const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                child: _saving
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(l10n.checkout_location_save_cta),
+              Text(
+                _editing
+                    ? l10n.checkout_location_ask_title
+                    : l10n.checkout_location_confirm_title,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: colors.labelPrimary,
+                ),
               ),
-            ] else ...[
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(current),
-                child: Text(l10n.checkout_location_confirm_cta),
+              const SizedBox(height: 12),
+              Text(
+                _editing || current == null
+                    ? l10n.checkout_location_ask_subtitle
+                    : l10n.checkout_location_confirm_subtitle(_label(current)),
+                textAlign: TextAlign.center,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 14,
+                  color: colors.labelSecondary,
+                ),
               ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => setState(() => _editing = true),
-                child: Text(l10n.checkout_location_edit),
-              ),
+              const SizedBox(height: 24),
+              if (_editing) ...[
+                _input(l10n, colors),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(l10n.checkout_location_save_cta),
+                ),
+              ] else ...[
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(current),
+                  child: Text(l10n.checkout_location_confirm_cta),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => setState(() => _editing = true),
+                  child: Text(l10n.checkout_location_edit),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

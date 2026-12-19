@@ -24,7 +24,8 @@ estabelecimento; a Dobar não armazena o número completo do cartão nem o códi
 segurança (CVV), que será solicitado a cada pagamento. Cartões salvos em um
 estabelecimento não podem ser usados em outro. Você pode remover o cartão a
 qualquer momento em Formas de pagamento; a remoção também apaga o cartão no
-Mercado Pago. O uso do cartão pelo Mercado Pago é regido pelos termos do Mercado Pago.
+Mercado Pago, exceto se a conta do estabelecimento não estiver mais conectada ou autorizada;
+nesse caso, apenas o registro da Dobar é removido. O uso do cartão pelo Mercado Pago é regido pelos termos do Mercado Pago.
 
 ## Política de Privacidade — nova seção "Cartões salvos" (PT)
 
@@ -47,7 +48,8 @@ card to be saved for future purchases **at that venue**. Mercado Pago stores the
 in the venue's account; Dobar does not store your full card number or security code
 (CVV), which is requested on every payment. A card saved at one venue cannot be used at
 another. You can remove a card at any time under Payment methods; removal also deletes
-it at Mercado Pago. Mercado Pago's own terms govern its handling of the card.
+it at Mercado Pago, unless the venue's Mercado Pago account is no longer connected or
+authorized, in which case only Dobar's record is removed. Mercado Pago's own terms govern its handling of the card.
 
 ## Privacy Policy — "Saved cards" (EN)
 

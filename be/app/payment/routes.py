@@ -965,6 +965,8 @@ async def delete_card(
                 raise APIError(status_code=503, error_code=ErrorCode.SERVER_UNAVAILABLE,
                                message="Could not remove the card right now; try again")
             if code in venue_accounts.SELLER_ERRORS:
+                await venue_accounts.mark_needs_reconnection(
+                    database, existing["bar_id"], code, credential)
                 logging.getLogger(__name__).warning(
                     "Card %s removed locally; venue %s authorization unusable", card_id, existing["bar_id"])
         else:

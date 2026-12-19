@@ -184,3 +184,26 @@ async def test_saved_card_needs_a_fresh_cvv_token(client, auth_headers, dpe, tes
     with pytest.raises(APIError):
         await charge_order(test_database, dpe, test_user_in_db["id"], order_id,
                            {"type": "card", "payment_method_id": card["id"]})
+
+
+async def test_same_key_retry_replays_result_after_card_removed(client, auth_headers, dpe, test_user_in_db):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    order_id = await make_order(test_user_in_db["id"], bar_id)
+    method = {"type": "card", "payment_method_id": card["id"], "token": "cvv-token"}
+    first = await charge_order(test_database, dpe, test_user_in_db["id"], order_id, method, key="k1")
+    await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)
+    again = await charge_order(test_database, dpe, test_user_in_db["id"], order_id, method, key="k1")
+    assert again["status"] == first["status"] and len(dpe.charges) == 1
+    with pytest.raises(APIError):  # a different request still needs the live card
+        await charge_order(test_database, dpe, test_user_in_db["id"], order_id,
+                           {**method, "token": "other"}, key="k1")
+
+
+async def test_delete_flags_account_when_seller_authorization_fails(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    dpe.delete_result = {"status": "error", "error_code": "SELLER_UNAUTHORIZED", "http_status": 401}
+    assert (await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)).status_code == 204
+    account = await venue_accounts.get_account(test_database, bar_id)
+    assert account["status"] == venue_accounts.NEEDS_RECONNECTION

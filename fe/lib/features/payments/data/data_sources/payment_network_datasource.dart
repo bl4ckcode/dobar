@@ -202,9 +202,16 @@ class PaymentNetworkDatasource implements PaymentDatasource {
       );
       return PaymentMethod.fromJson(response.data);
     } on DioException catch (e) {
+      final data = e.response?.data;
+      final body = data is Map ? data : const {};
+      final details = body['details'];
       throw ServerException(
-        e.response?.data?['detail'] ?? 'Failed to add card',
+        (body['message'] ?? body['detail'] ?? 'Failed to add card').toString(),
         e.response?.statusCode,
+        details: {
+          if (details is Map) ...Map<String, dynamic>.from(details),
+          if (body['error_code'] != null) 'error_code': body['error_code'],
+        },
       );
     }
   }
