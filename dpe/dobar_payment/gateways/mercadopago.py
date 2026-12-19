@@ -482,6 +482,10 @@ class MercadoPagoGateway(PaymentGateway):
                     error_code="INVALID_CARD",
                 )
             body.update(token=card_token, payment_method_id=brand, installments=1)
+            customer_id = payment_method.get("customer_id")
+            if customer_id:
+                # A token made from a saved card must be paid by the customer it belongs to.
+                body["payer"] = {"type": "customer", "id": str(customer_id)}
             if payment_method.get("issuer_id"):
                 body["issuer_id"] = payment_method["issuer_id"]
             descriptor = (payment_method.get("statement_descriptor") or "")[:13]
@@ -502,6 +506,114 @@ class MercadoPagoGateway(PaymentGateway):
         result = self._normalize_payment(response.json(), method)
         result["application_fee_cents"] = fee_cents
         return result
+
+    # -------------------------------------------------------------- saved cards
+    # Customers and cards live in the seller's own account, so a card saved for one
+    # venue can never be charged by another. Mercado Pago never stores the CVV.
+
+    async def _call(self, method: str, path: str, token: str, **kw: Any):
+        """Run a request; return (response, None) or (None, error dict)."""
+        try:
+            return await self._request(method, path, token=token, **kw), None
+        except httpx.TimeoutException:
+            return None, self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago card request failed (%s)", type(exc).__name__)
+            return None, self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+
+    async def _find_or_create_customer(
+        self, token: str, customer: Dict[str, Any], idempotency_key: str
+    ):
+        """Return (customer_id, None) or (None, error dict)."""
+        response, error = await self._call(
+            "GET", f"/v1/customers/search?{urlencode({'email': customer['email']})}", token
+        )
+        if error:
+            return None, error
+        if response.status_code >= 400:
+            return None, self._provider_error(response)
+        for found in response.json().get("results") or []:
+            if found.get("id"):
+                return str(found["id"]), None
+        payer = self._payer(customer)
+        body = {k: v for k, v in payer.items() if k in ("email", "first_name", "last_name")}
+        if payer.get("identification"):
+            body["identification"] = payer["identification"]
+        response, error = await self._call(
+            "POST", "/v1/customers", token, json_body=body,
+            idempotency_key=f"{idempotency_key}:customer",
+        )
+        if error:
+            return None, error
+        if response.status_code >= 400:
+            return None, self._provider_error(response)
+        return str(response.json()["id"]), None
+
+    async def save_card(
+        self,
+        card_token: str,
+        customer: Optional[Dict[str, Any]] = None,
+        idempotency_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Attach a freshly tokenized card to the buyer's customer in the seller account."""
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        if not card_token or not customer or not customer.get("email"):
+            return self._error("Card token and customer email are required", error_code="VALIDATION_ERROR")
+        if not idempotency_key:
+            return self._error("An idempotency key is required", error_code="VALIDATION_ERROR")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        customer_id = kwargs.get("customer_id")
+        if not customer_id:
+            customer_id, error = await self._find_or_create_customer(token, customer, idempotency_key)
+            if error:
+                return error
+        response, error = await self._call(
+            "POST", f"/v1/customers/{customer_id}/cards", token,
+            json_body={"token": card_token}, idempotency_key=f"{idempotency_key}:card",
+        )
+        if error:
+            return error
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        card = response.json()
+        method = card.get("payment_method") or {}
+        issuer = card.get("issuer") or {}
+        return {
+            "success": True,
+            "customer_id": str(customer_id),
+            "card_id": str(card.get("id")),
+            "last_four": card.get("last_four_digits"),
+            "brand": method.get("id"),
+            "exp_month": card.get("expiration_month"),
+            "exp_year": card.get("expiration_year"),
+            "issuer_id": str(issuer["id"]) if issuer.get("id") else None,
+        }
+
+    async def delete_card(self, customer_id: str, card_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Remove a saved card at Mercado Pago. A card that is already gone counts as deleted."""
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        if not customer_id or not card_id:
+            return self._error("customer_id and card_id are required", error_code="VALIDATION_ERROR")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        response, error = await self._call(
+            "DELETE", f"/v1/customers/{customer_id}/cards/{card_id}", token
+        )
+        if error:
+            return error
+        if response.status_code == 404:
+            return {"success": True, "already_deleted": True}
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        return {"success": True}
 
     async def get_charge(self, charge_id: str, **kwargs: Any) -> Dict[str, Any]:
         """Re-read a payment with the seller's token: the source of truth for webhooks."""

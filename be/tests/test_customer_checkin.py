@@ -108,6 +108,24 @@ def test_invalid_or_occupied_spot_is_rejected(checkin_storage):
         assert caught.value.status_code == 409
 
 
+def test_location_can_be_changed_on_active_checkin_and_is_validated(checkin_storage):
+    with Session(checkin_storage) as db:
+        with pytest.raises(APIError) as caught:
+            service.update_location(db, 501, "7", now=NOW)
+        assert caught.value.details == {"checkin": ["required"]}
+        service.create(db, 501, sample(), now=NOW)
+        assert service.update_location(db, 501, " 9 ", now=NOW).table_number == "9"
+        with pytest.raises(APIError):
+            service.update_location(db, 501, "abc", now=NOW)
+        db.rollback()
+        assert service.current(db, 501, now=NOW).table_number == "9"
+        service.create(db, 502, sample(bar_id=602, table_number=None), now=NOW)
+        service.create(db, 501, sample(bar_id=602, table_number="vip"), now=NOW)
+        with pytest.raises(APIError) as caught:
+            service.update_location(db, 502, "vip", now=NOW)
+        assert caught.value.status_code == 409
+
+
 def test_new_confirmation_replaces_previous_venue_session(checkin_storage):
     with Session(checkin_storage) as db:
         service.create(db, 501, sample(), now=NOW)

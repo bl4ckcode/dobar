@@ -24,6 +24,8 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
   final SessionBloc session;
   late final StreamSubscription<SessionState> sessionSubscription;
   int? _userId;
+  // Bumped on reset and checkout so a late location response is discarded.
+  int _generation = 0;
 
   CheckinBloc({
     required this.barUsecase,
@@ -38,6 +40,7 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
       final userId = sessionState.currentSession?.user.id;
       if (userId != _userId) {
         _userId = userId;
+        _generation++;
         add(const ResetCheckin());
       }
     });
@@ -81,7 +84,27 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
       (event, emit) => emit(state.copyWith(tableNumber: event.tableNumber)),
     );
     on<ConfirmCheckin>(_onConfirmCheckin);
+    on<UpdateCheckinLocation>((event, emit) async {
+      final generation = _generation;
+      try {
+        final updated = await repository.updateLocation(event.tableNumber);
+        if (generation != _generation) {
+          // Session reset or checkout while pending: drop the stale response.
+          if (!event.completion.isCompleted) {
+            event.completion.complete(null);
+          }
+          return;
+        }
+        emit(state.copyWith(activeCheckin: updated, clearError: true));
+        event.completion.complete(null);
+      } on CheckinException catch (error) {
+        if (!event.completion.isCompleted) {
+          event.completion.complete(error.code);
+        }
+      }
+    });
     on<Checkout>((event, emit) async {
+      _generation++;
       try {
         await repository.end();
         emit(const CheckinState());
@@ -94,12 +117,19 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
     );
     on<ResetCheckin>((event, emit) {
       _nearbyQuery = null;
+      _generation++;
       emit(
         CheckinState(
           activeCheckin: event.keepActiveCheckin ? state.activeCheckin : null,
         ),
       );
     });
+  }
+
+  Future<String?> updateLocation(String tableNumber) {
+    final completion = Completer<String?>();
+    add(UpdateCheckinLocation(tableNumber, completion));
+    return completion.future;
   }
 
   Future<bool> refresh({int? barId}) {

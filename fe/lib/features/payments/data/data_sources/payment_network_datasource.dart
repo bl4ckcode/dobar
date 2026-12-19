@@ -25,6 +25,11 @@ abstract class PaymentDatasource {
     bool isDefault = false,
     BillingAddress? billingAddress,
   });
+  Future<PaymentMethod> addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  });
   Future<bool> deleteSavedCard(int cardId);
   Future<Transaction> processPayment(
     PaymentRequest request, {
@@ -176,6 +181,37 @@ class PaymentNetworkDatasource implements PaymentDatasource {
       throw ServerException(
         e.response?.data?['detail'] ?? 'Failed to add card',
         e.response?.statusCode,
+      );
+    }
+  }
+
+  @override
+  Future<PaymentMethod> addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  }) async {
+    try {
+      final response = await dio.post(
+        '${ApiEndpoints.baseUrl}${ApiEndpoints.savedMercadoPagoCards}',
+        data: {
+          'bar_id': barId,
+          'card_token': cardToken,
+          'consent_version': consentVersion,
+        },
+      );
+      return PaymentMethod.fromJson(response.data);
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      final body = data is Map ? data : const {};
+      final details = body['details'];
+      throw ServerException(
+        (body['message'] ?? body['detail'] ?? 'Failed to add card').toString(),
+        e.response?.statusCode,
+        details: {
+          if (details is Map) ...Map<String, dynamic>.from(details),
+          if (body['error_code'] != null) 'error_code': body['error_code'],
+        },
       );
     }
   }

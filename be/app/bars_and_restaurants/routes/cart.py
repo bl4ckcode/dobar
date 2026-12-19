@@ -365,7 +365,7 @@ async def checkout(
         bar_id = bar_ids.pop()
         await customer_for_payment(database, current_user.id)
         if not checkout_request.defer_payment:
-            await resolve_payment_method(database, current_user.id, method)
+            await resolve_payment_method(database, current_user.id, method, bar_id=bar_id)
             # Before the order exists: a venue that cannot take in-app payments
             # must not leave an unpayable order behind.
             await ensure_venue_can_take_payments(database, bar_id, get_dpe_client())

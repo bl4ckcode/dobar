@@ -1,4 +1,5 @@
 import 'package:barz/features/payments/domain/models/billing_address.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
 import 'package:barz/features/checkin/presentation/checkin_gate.dart';
 import 'package:barz/core/design/tokens/colors.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
@@ -9,6 +10,7 @@ import 'package:barz/features/cart/presentation/bloc/cart_event.dart'
 import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
 import 'package:barz/features/payments/domain/models/checkout_models.dart';
 import 'package:barz/features/payments/domain/models/payment_method.dart';
+import 'package:barz/features/payments/domain/usecases/payment_usecase.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_bloc.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_event.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_state.dart';
@@ -33,6 +35,9 @@ import 'package:barz/features/user/presentation/bloc/user_state.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import '../widgets/checkout_location_sheet.dart';
+import '../widgets/save_card_consent_sheet.dart';
+import '../widgets/saved_card_cvv_sheet.dart';
 import '../widgets/checkout_order_summary.dart';
 import '../widgets/pay_button.dart';
 import '../widgets/payment_methods_card.dart';
@@ -51,7 +56,6 @@ class CheckoutArguments {
   final double total;
   final double bundleSavings;
   final Coupon? coupon;
-  final String? locationIdentifier;
   final String? instructions;
   final List<String>? activePromotionIds;
   final CheckoutResult? pendingResult;
@@ -62,7 +66,6 @@ class CheckoutArguments {
     required this.total,
     required this.bundleSavings,
     this.coupon,
-    this.locationIdentifier,
     this.instructions,
     this.activePromotionIds,
     this.pendingResult,
@@ -112,6 +115,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
   static const _mpCardId = '__mp_card__';
   String _mpExpiry = '';
 
+  /// Second one-use token for the typed card, made only when the customer
+  /// agreed to save it. Sent to the backend after the payment is approved.
+  String? _pendingSaveToken;
+
+  /// One-use token for a saved card plus the CVV typed now, and the card it is for.
+  MercadoPagoCardToken? _savedCardToken;
+  String? _savedCardTokenFor;
+
   @override
   void initState() {
     super.initState();
@@ -154,7 +165,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
         if (config.isMercadoPago && _selectedCardId != null) {
           final id = _selectedCardId!;
           // Saved Pagar.me cards can't be charged by a Mercado Pago venue.
-          if (!id.startsWith('__')) _selectedCardId = null;
+          if (!id.startsWith('__') && _venueSavedCard(id) == null) {
+            _selectedCardId = null;
+          }
+        }
+        if (!config.isMercadoPago && _selectedCardId != null) {
+          final id = _selectedCardId!;
+          // Saved Mercado Pago cards can't be charged through Pagar.me.
+          final selected = context
+              .read<PaymentBloc>()
+              .state
+              .savedCards
+              .where((c) => c.id?.toString() == id)
+              .firstOrNull;
+          if (selected?.isMercadoPago ?? false) _selectedCardId = null;
         }
       });
     } catch (_) {
@@ -180,14 +204,121 @@ class _CheckoutPageState extends State<CheckoutPage> {
       card: card,
       documentNumber: cpf.number,
     );
+    String? pendingSaveToken;
+    if (_paymentConfig.savedCards && mounted && await _askToSaveCard()) {
+      // A token is single-use, so saving needs its own.
+      pendingSaveToken =
+          (await getItInjector<MercadoPagoCardTokenizer>().tokenize(
+            publicKey: publicKey,
+            card: card,
+            documentNumber: cpf.number,
+          )).token;
+    }
+    // Commit only once every token exists, so a failure keeps the prior card.
     _mpCard = token;
+    _pendingSaveToken = pendingSaveToken;
     return {'token': token.token, 'provider_method_id': token.paymentMethodId};
   }
 
+  Future<bool> _askToSaveCard() => SaveCardConsentSheet.show(context);
+
+  /// A card saved at this venue, by the id used in the card list.
+  PaymentMethod? _venueSavedCard(String id) {
+    final venue = _venueId();
+    return context
+        .read<PaymentBloc>()
+        .state
+        .savedCards
+        .where(
+          (c) =>
+              c.id?.toString() == id &&
+              c.isMercadoPago &&
+              c.barId == venue &&
+              c.isUsable,
+        )
+        .firstOrNull;
+  }
+
   void _clearMercadoPagoCard() {
+    _pendingSaveToken = null;
+    _savedCardToken = null;
+    _savedCardTokenFor = null;
     if (_mpCard == null) return;
     _mpCard = null;
     if (_selectedCardId == _mpCardId) _selectedCardId = null;
+  }
+
+  /// Asks for the CVV of the selected saved card and builds its payment token.
+  /// False when the customer backs out or the token cannot be made.
+  Future<bool> _ensureSavedCardToken() async {
+    final id = _selectedCardId;
+    final saved = id == null ? null : _venueSavedCard(id);
+    if (saved == null || !_paymentConfig.isMercadoPago) return true;
+    if (_savedCardToken != null && _savedCardTokenFor == id) return true;
+    final publicKey = _paymentConfig.publicKey;
+    final l10n = AppLocalizations.of(context)!;
+    final cvv = await SavedCardCvvSheet.show(
+      context,
+      cardLabel: saved.displayName,
+    );
+    if (cvv == null || !mounted) return false;
+    try {
+      final token = await getItInjector<MercadoPagoCardTokenizer>()
+          .tokenizeSavedCard(
+            publicKey: publicKey ?? '',
+            cardId: saved.providerCardId ?? '',
+            cvv: cvv,
+            paymentMethodId: saved.brand ?? '',
+            lastFour: saved.lastFourDigits ?? '',
+            issuerId: saved.issuerId,
+          );
+      if (!mounted) return false;
+      if (_selectedCardId != id) {
+        // The customer picked another card while tokenizing.
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.payment_card_token_failed)));
+        return false;
+      }
+      _savedCardToken = token;
+      _savedCardTokenFor = id;
+      return true;
+    } on CardTokenizationException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.payment_card_token_failed)));
+      }
+      return false;
+    }
+  }
+
+  void _saveCardAfterApproval(int? barId) {
+    final token = _pendingSaveToken;
+    _pendingSaveToken = null;
+    if (token == null || barId == null || !mounted) return;
+    // Checkout (and its PaymentBloc) closes right after approval, so the save
+    // runs on the app-level usecase and reports through the root messenger.
+    final messenger = ScaffoldMessenger.of(context);
+    final paymentBloc = context.read<PaymentBloc>();
+    getItInjector<PaymentUsecase>()
+        .addMercadoPagoCard(
+          barId: barId,
+          cardToken: token,
+          consentVersion: cardConsentVersion,
+        )
+        .then((result) {
+          result.fold(
+            (failure) => messenger.showSnackBar(
+              SnackBar(content: Text(failure.errorMessage)),
+            ),
+            (_) {
+              if (!paymentBloc.isClosed) {
+                paymentBloc.add(const PaymentEvent.loadSavedCards());
+              }
+            },
+          );
+        });
   }
 
   CardBrand _mercadoPagoBrand(String methodId) => switch (methodId) {
@@ -435,8 +566,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   builder: (context, paymentState) {
                     final isMercadoPago = _paymentConfig.isMercadoPago;
                     final mpCard = _mpCard;
+                    final venueCards = isMercadoPago
+                        ? paymentState.savedCards.where(
+                            (c) =>
+                                c.isMercadoPago &&
+                                c.isUsable &&
+                                c.barId == _venueId(),
+                          )
+                        : const <PaymentMethod>[];
                     final savedCards = isMercadoPago
                         ? [
+                            ...venueCards.map(_fromPaymentMethod),
                             if (mpCard != null)
                               SavedCard(
                                 id: _mpCardId,
@@ -448,7 +588,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               ),
                           ]
                         : paymentState.savedCards
-                              .where((card) => card.isUsable)
+                              .where(
+                                (card) => card.isUsable && !card.isMercadoPago,
+                              )
                               .map(_fromPaymentMethod)
                               .toList();
 
@@ -505,11 +647,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                 ? _tokenizeWithMercadoPago
                                 : null,
                             collectBillingAddress: !isMercadoPago,
-                            notice: !isMercadoPago
-                                ? null
-                                : _paymentConfig.available
-                                ? l10n.payment_card_not_saved_notice
-                                : l10n.payment_venue_unavailable,
+                            notice: isMercadoPago && !_paymentConfig.available
+                                ? l10n.payment_venue_unavailable
+                                : null,
                             paymentOptions: [
                               PaymentOptionItem(
                                 label: l10n.payment_method_pix,
@@ -543,6 +683,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
                             ),
                             child: SecurityIndicators(),
                           ),
+                          if (isMercadoPago)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                              child: Text(
+                                l10n.payment_card_not_saved_notice,
+                                key: const ValueKey('payment-legal-notice'),
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.spaceGrotesk(
+                                  fontSize: 11,
+                                  height: 1.4,
+                                  color: context.dobarColors.labelSecondary,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     );
@@ -677,7 +831,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
       return;
     }
 
-    final mpCardReady = _selectedCardId == _mpCardId && _mpCard != null;
+    final mpCardReady =
+        (_selectedCardId == _mpCardId && _mpCard != null) ||
+        (_selectedCardId != null && _venueSavedCard(_selectedCardId!) != null);
     if (_selectedCardId != '__pix__' &&
         !mpCardReady &&
         (_paymentConfig.isMercadoPago ||
@@ -704,6 +860,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         !context.mounted) {
       return;
     }
+    if (!await _ensureSavedCardToken() || !context.mounted) return;
     if (_checkoutResult != null) {
       _initiatePaymentProcess(context, _checkoutResult!);
       return;
@@ -715,6 +872,45 @@ class _CheckoutPageState extends State<CheckoutPage> {
       return;
     }
 
+    // The cart may have loaded its location config while the gates above were
+    // pending, so read it again; without it a spot-list venue would get a
+    // free-text field the backend rejects.
+    final cartBloc = context.read<CartBloc>();
+    var locationConfig = cartBloc.state is CartLoaded
+        ? (cartBloc.state as CartLoaded).locationConfig
+        : null;
+    if (locationConfig == null && cartBloc.state is CartLoaded) {
+      cartBloc.add(cart_event.LoadCheckoutConfig(barId: venue));
+      try {
+        final loaded = await cartBloc.stream
+            .firstWhere((s) => s is CartLoaded && s.locationConfig != null)
+            .timeout(const Duration(seconds: 8));
+        locationConfig = (loaded as CartLoaded).locationConfig;
+      } catch (_) {
+        locationConfig = null;
+      }
+      if (!context.mounted) return;
+    }
+    if (locationConfig == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.checkout_location_unavailable,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // The backend binds the order to the check-in location, so confirm (or
+    // collect) it here and save it to the check-in before creating the order.
+    final location = await CheckoutLocationSheet.show(
+      context,
+      current: getItInjector<CheckinBloc>().state.activeCheckin?.tableNumber,
+      config: locationConfig,
+    );
+    if (location == null || !context.mounted) return;
+
     setState(() => _isProcessing = true);
 
     if (cartState is CartLoaded) {
@@ -725,7 +921,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       cart_event.Checkout(
         orderType: 'dine_in',
         paymentMethod: _selectedCardId == '__pix__' ? 'pix' : 'credit_card',
-        tableNumber: args.locationIdentifier,
+        tableNumber: location,
         specialInstructions: args.instructions,
         activePromotionIds: args.activePromotionIds,
       ),
@@ -827,10 +1023,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
   ) async {
     String? debugCardToken;
     final mpCard =
-        paymentType == PaymentType.credit &&
-            _paymentConfig.isMercadoPago &&
-            _selectedCardId == _mpCardId
-        ? _mpCard
+        paymentType == PaymentType.credit && _paymentConfig.isMercadoPago
+        ? (_selectedCardId == _mpCardId
+              ? _mpCard
+              : (_savedCardTokenFor == _selectedCardId
+                    ? _savedCardToken
+                    : null))
         : null;
     if (mpCard == null &&
         paymentType == PaymentType.credit &&
@@ -951,6 +1149,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _currentPixPayment = null;
       setState(() => _isProcessing = false);
       context.read<PaymentBloc>().add(const ClearPixPayment());
+      _saveCardAfterApproval(_checkoutResult?.barId ?? _cachedBarId);
       context.read<CartBloc>().add(cart_event.ClearCart());
       AppRoute.goOrder(context, expectedOrder);
       return;

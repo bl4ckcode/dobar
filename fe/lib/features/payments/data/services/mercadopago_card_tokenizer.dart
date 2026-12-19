@@ -91,6 +91,45 @@ class MercadoPagoCardTokenizer {
     }
   }
 
+  /// A one-use token for a card already saved at this venue: Mercado Pago pairs
+  /// its card id with the CVV typed now, since it never stores the CVV.
+  Future<MercadoPagoCardToken> tokenizeSavedCard({
+    required String publicKey,
+    required String cardId,
+    required String cvv,
+    required String paymentMethodId,
+    required String lastFour,
+    String? issuerId,
+  }) async {
+    if (!publicKey.startsWith('APP_USR-') && !publicKey.startsWith('TEST-')) {
+      throw const CardTokenizationException(unavailable: true);
+    }
+    final code = cvv.replaceAll(RegExp(r'\D'), '');
+    if (cardId.isEmpty || code.length < 3 || code.length > 4) {
+      throw const CardTokenizationException();
+    }
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '$_api/v1/card_tokens',
+        queryParameters: {'public_key': publicKey},
+        options: Options(contentType: Headers.jsonContentType),
+        data: {'card_id': cardId, 'security_code': code},
+      );
+      final token = response.data?['id'];
+      if (token is! String || token.isEmpty) {
+        throw const CardTokenizationException();
+      }
+      return MercadoPagoCardToken(
+        token: token,
+        paymentMethodId: paymentMethodId,
+        issuerId: issuerId,
+        lastFour: lastFour,
+      );
+    } on DioException {
+      throw const CardTokenizationException();
+    }
+  }
+
   /// Brand and issuer from the card's BIN; credit preferred over debit.
   Future<Map<String, dynamic>> _paymentMethod(
     String publicKey,

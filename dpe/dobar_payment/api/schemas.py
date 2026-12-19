@@ -29,6 +29,8 @@ class PaymentMethodAPI(BaseModel):
     # returned with the app-side card token.
     provider_method_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
     issuer_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    # Mercado Pago saved card: the seller-account customer that owns the card token.
+    customer_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class CustomerAddressAPI(BaseModel):
@@ -243,6 +245,30 @@ class MercadoPagoExchangeRequest(BaseModel):
 
 class MercadoPagoRefreshRequest(BaseModel):
     seller_credential: str = Field(..., min_length=1, repr=False)
+
+
+class MercadoPagoSaveCardRequest(BaseModel):
+    seller_credential: str = Field(..., min_length=1, repr=False)
+    card_token: str = Field(..., min_length=1, max_length=256, repr=False)
+    customer: Dict[str, Any]
+    customer_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    idempotency_key: str = Field(..., min_length=8, max_length=128)
+
+
+class MercadoPagoSavedCardResponse(BaseModel):
+    customer_id: str
+    card_id: str
+    last_four: Optional[str] = None
+    brand: Optional[str] = None
+    exp_month: Optional[int] = None
+    exp_year: Optional[int] = None
+    issuer_id: Optional[str] = None
+
+
+class MercadoPagoDeleteCardRequest(BaseModel):
+    seller_credential: str = Field(..., min_length=1, repr=False)
+    customer_id: str = Field(..., min_length=1, max_length=64)
+    card_id: str = Field(..., min_length=1, max_length=64)
 
 
 class MercadoPagoCredentialResponse(BaseModel):

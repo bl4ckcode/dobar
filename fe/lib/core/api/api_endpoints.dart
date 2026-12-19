@@ -105,6 +105,7 @@ class ApiEndpoints {
   static const String pixGenerate = '/pix/generate';
   static const String paymentMethods = '/payments/methods';
   static const String savedCards = '/me/cards';
+  static const String savedMercadoPagoCards = '/me/cards/mercadopago';
   static String savedCard(int id) => '/me/cards/$id';
   static const String transactions = '/transactions';
   static const String walletTopUp = '/wallet/top-up';

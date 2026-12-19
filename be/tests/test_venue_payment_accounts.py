@@ -397,7 +397,7 @@ async def test_checkout_config_for_customers(client, dpe, venue, monkeypatch):
     response = await client.get(url, headers=auth(customer))
     assert response.status_code == 200
     assert response.json() == {
-        "provider": "mercadopago", "available": True, "public_key": "APP_USR-pk", "saved_cards": False,
+        "provider": "mercadopago", "available": True, "public_key": "APP_USR-pk", "saved_cards": True,
     }
     assert "sealed" not in response.text
 

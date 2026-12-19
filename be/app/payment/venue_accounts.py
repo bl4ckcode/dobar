@@ -131,7 +131,7 @@ async def checkout_config(db, bar_id: int) -> dict:
         "provider": PROVIDER,
         "available": account is not None and bool(account["public_key"]),
         "public_key": account["public_key"] if account else None,
-        "saved_cards": False,
+        "saved_cards": account is not None and bool(account["public_key"]),
     }
 
 

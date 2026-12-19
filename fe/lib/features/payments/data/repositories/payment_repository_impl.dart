@@ -95,6 +95,24 @@ class PaymentRepositoryImpl implements PaymentRepository {
   }
 
   @override
+  Future<Either<Failure, PaymentMethod>> addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  }) async {
+    try {
+      final result = await _datasource.addMercadoPagoCard(
+        barId: barId,
+        cardToken: cardToken,
+        consentVersion: consentVersion,
+      );
+      return Right(result);
+    } on ServerException catch (e) {
+      return Left(ServerFailure(e.message, e.statusCode));
+    }
+  }
+
+  @override
   Future<Either<Failure, bool>> deleteSavedCard(int cardId) async {
     try {
       final result = await _datasource.deleteSavedCard(cardId);

@@ -46,6 +46,19 @@ class CheckinNetworkRepository implements CheckinRepository {
   }
 
   @override
+  Future<CheckinModel> updateLocation(String tableNumber) async {
+    try {
+      final response = await dio.patch(
+        '${ApiEndpoints.baseUrl}/checkins/active/location',
+        data: {'table_number': tableNumber.trim()},
+      );
+      return CheckinModel.fromJson(Map<String, dynamic>.from(response.data));
+    } on DioException catch (error) {
+      throw _failure(error);
+    }
+  }
+
+  @override
   Future<void> end() async {
     try {
       await dio.delete('${ApiEndpoints.baseUrl}/checkins/active');
@@ -68,6 +81,9 @@ class CheckinNetworkRepository implements CheckinRepository {
         if (details.containsKey('table_number')) {
           return const CheckinException('CHECKIN_INVALID_LOCATION');
         }
+      }
+      if (error.response?.statusCode == 409) {
+        return const CheckinException('CHECKIN_LOCATION_OCCUPIED');
       }
       return CheckinException('${data['error_code'] ?? 'NETWORK_ERROR'}');
     }

@@ -98,3 +98,11 @@ class RefreshCheckin extends CheckinEvent {
   final Completer<bool> completion;
   const RefreshCheckin(this.barId, this.completion);
 }
+
+/// Changes the table/spot of the active check-in. Completes with the error code
+/// (null on success) so callers can react without listening to the state.
+class UpdateCheckinLocation extends CheckinEvent {
+  final String tableNumber;
+  final Completer<String?> completion;
+  const UpdateCheckinLocation(this.tableNumber, this.completion);
+}

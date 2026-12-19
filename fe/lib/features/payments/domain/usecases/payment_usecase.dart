@@ -114,6 +114,18 @@ class PaymentUsecase {
     );
   }
 
+  Future<Either<Failure, PaymentMethod>> addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  }) {
+    return _repository.addMercadoPagoCard(
+      barId: barId,
+      cardToken: cardToken,
+      consentVersion: consentVersion,
+    );
+  }
+
   Future<Either<Failure, bool>> deleteSavedCard(int cardId) {
     return _repository.deleteSavedCard(cardId);
   }

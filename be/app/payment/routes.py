@@ -31,7 +31,7 @@ from app.errors import APIError, ErrorCode, map_gateway_error
 from app.auth.dependencies import get_current_user
 from app.auth.auth_models import User
 from app.database import database
-from app.bars_and_restaurants.models.relational_models import Order as OrderModel, Payout as PayoutModel, Dispute as DisputeModel
+from app.bars_and_restaurants.models.relational_models import Bar as BarModel, Order as OrderModel, Payout as PayoutModel, Dispute as DisputeModel
 from app.bars_and_restaurants.models.cart_models import OrderStatusHistory as OrderStatusHistoryModel
 from app.order_queue import OrderQueue
 from .schemas import (
@@ -40,7 +40,7 @@ from .schemas import (
     DPERefundRequest, DPERefundResponse,
     DPEPaymentStatusResponse,
     PixGenerateRequest, PixGenerateResponse,
-    CardCreate, CardResponse,
+    CardCreate, CardResponse, MercadoPagoCardCreate, CARD_CONSENT_VERSION,
     DpeWebhookPayload,
     TrialSetupRequest, TrialSetupResponse,
     CaptureRequest, CaptureResponse,
@@ -835,12 +835,85 @@ async def add_card(
                 user_id=current_user.id, card_token=reference,
                 last_four=result["last_four"], brand=result["brand"],
                 exp_month=result["exp_month"], exp_year=result["exp_year"],
-                is_default=int(card_in.is_default), created_at=datetime.utcnow(), updated_at=datetime.utcnow()
+                is_default=int(card_in.is_default), provider="pagarme",
+                created_at=datetime.utcnow(), updated_at=datetime.utcnow()
             ))
     except (sqlite3.IntegrityError, sqlalchemy.exc.IntegrityError, UniqueViolationError):
         raise APIError.conflict("Card already added") from None
     new_card = await database.fetch_one(PaymentCard.__table__.select().where(PaymentCard.id == card_id))
     return {**new_card, "is_default": bool(new_card["is_default"]), "is_usable": True}
+
+
+def _card_payload(card, bar_name=None):
+    provider = card["provider"] or "pagarme"
+    usable = provider == venue_accounts.PROVIDER or (card["card_token"] or "").startswith("card_")
+    return {**card, "is_default": bool(card["is_default"]), "is_usable": bool(usable),
+            "provider": provider, "bar_name": bar_name}
+
+
+@cards_router.post("/mercadopago", response_model=CardResponse, status_code=201)
+async def add_mercadopago_card(
+    card_in: MercadoPagoCardCreate,
+    current_user: User = Depends(get_current_user)
+):
+    """Save a card in this venue's Mercado Pago account, after explicit consent.
+
+    The card number never reaches us: the app tokenizes it with the venue's public
+    key. Mercado Pago keeps the card; we keep brand, last four, expiry and the
+    consent record.
+    """
+    if card_in.consent_version != CARD_CONSENT_VERSION:
+        raise APIError.validation_error(
+            "Review the updated card storage terms", details={"consent_version": ["outdated"]})
+    if not venue_accounts.mercadopago_purchases_enabled():
+        raise APIError.validation_error("Saved cards are not available")
+    dpe = get_dpe_client()
+    account = await venue_accounts.connected_account(database, card_in.bar_id)
+    credential = await venue_accounts.usable_credential(database, dpe, account) if account else None
+    if not credential:
+        raise venue_accounts.venue_payments_unavailable()
+    customer = await customer_for_payment(database, current_user.id)
+    earlier = await database.fetch_one(PaymentCard.__table__.select().where(
+        PaymentCard.user_id == current_user.id, PaymentCard.bar_id == card_in.bar_id,
+        PaymentCard.provider == venue_accounts.PROVIDER,
+        PaymentCard.provider_customer_id.isnot(None)))
+    key = hashlib.sha256(f"mpcard:{current_user.id}:{card_in.bar_id}:{card_in.card_token}".encode()).hexdigest()
+    try:
+        result = await dpe.mercadopago_save_card(
+            credential, card_in.card_token, customer, key,
+            customer_id=earlier["provider_customer_id"] if earlier else None)
+    except httpx.HTTPError:
+        raise_payment_error({"status": "error", "http_status": 503, "message": "Payment service unavailable"})
+    if result.get("error_code") in venue_accounts.SELLER_ERRORS:
+        await venue_accounts.mark_needs_reconnection(
+            database, card_in.bar_id, result["error_code"], credential)
+    raise_payment_error(result)
+    provider_card_id = str(result.get("card_id") or "")
+    if not provider_card_id or not result.get("last_four") or not result.get("brand"):
+        raise APIError.server_error("Payment provider did not return a saved card")
+    reference = f"mp:{card_in.bar_id}:{provider_card_id}"
+    now = datetime.utcnow()
+    try:
+        async with database.transaction():
+            await database.fetch_one(User.__table__.select().where(User.id == current_user.id).with_for_update())
+            existing = await database.fetch_one(PaymentCard.__table__.select().where(
+                PaymentCard.card_token == reference))
+            if existing:
+                if existing["user_id"] != current_user.id:
+                    raise APIError.conflict("Card already added")
+                return _card_payload(existing)
+            card_id = await database.execute(PaymentCard.__table__.insert().values(
+                user_id=current_user.id, card_token=reference, last_four=result["last_four"],
+                brand=result["brand"], exp_month=result.get("exp_month") or 1,
+                exp_year=result.get("exp_year") or now.year, is_default=0,
+                provider=venue_accounts.PROVIDER, bar_id=card_in.bar_id,
+                provider_customer_id=result["customer_id"], provider_card_id=provider_card_id,
+                issuer_id=result.get("issuer_id"), consent_version=card_in.consent_version,
+                consented_at=now, created_at=now, updated_at=now))
+    except (sqlite3.IntegrityError, sqlalchemy.exc.IntegrityError, UniqueViolationError):
+        raise APIError.conflict("Card already added") from None
+    created = await database.fetch_one(PaymentCard.__table__.select().where(PaymentCard.id == card_id))
+    return _card_payload(created)
 
 
 @cards_router.get("", response_model=list[CardResponse])
@@ -851,9 +924,14 @@ async def list_cards(
     query = PaymentCard.__table__.select().where(
         PaymentCard.user_id == current_user.id
     ).order_by(PaymentCard.created_at.desc())
-    
+
     cards = await database.fetch_all(query)
-    return [{**card, "is_default": bool(card["is_default"]), "is_usable": bool((card["card_token"] or "").startswith("card_"))} for card in cards]
+    bar_ids = {card["bar_id"] for card in cards if card["bar_id"]}
+    names = {}
+    if bar_ids:
+        rows = await database.fetch_all(BarModel.__table__.select().where(BarModel.id.in_(bar_ids)))
+        names = {row["id"]: row["name"] for row in rows}
+    return [_card_payload(card, names.get(card["bar_id"])) for card in cards]
 
 
 @cards_router.delete("/{card_id}", status_code=204)
@@ -861,7 +939,7 @@ async def delete_card(
     card_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    """Delete a saved credit card."""
+    """Delete a saved card; a Mercado Pago card is removed at the provider first."""
     query = PaymentCard.__table__.select().where(
         PaymentCard.id == card_id,
         PaymentCard.user_id == current_user.id
@@ -869,6 +947,31 @@ async def delete_card(
     existing = await database.fetch_one(query)
     if not existing:
         raise APIError.not_found("Card not found")
-        
+
+    if existing["provider"] == venue_accounts.PROVIDER:
+        dpe = get_dpe_client()
+        account = await venue_accounts.connected_account(database, existing["bar_id"])
+        credential = await venue_accounts.usable_credential(database, dpe, account) if account else None
+        if credential and existing["provider_customer_id"] and existing["provider_card_id"]:
+            try:
+                result = await dpe.mercadopago_delete_card(
+                    credential, existing["provider_customer_id"], existing["provider_card_id"])
+            except httpx.HTTPError:
+                result = {"status": "error", "error_code": "SERVER_UNAVAILABLE", "http_status": 503}
+            code = result.get("error_code")
+            if result.get("status") == "error" and code not in venue_accounts.SELLER_ERRORS \
+                    and code != "NOT_FOUND":
+                # Keep the row so the user can retry: never claim a card is gone while the provider still holds it.
+                raise APIError(status_code=503, error_code=ErrorCode.SERVER_UNAVAILABLE,
+                               message="Could not remove the card right now; try again")
+            if code in venue_accounts.SELLER_ERRORS:
+                await venue_accounts.mark_needs_reconnection(
+                    database, existing["bar_id"], code, credential)
+                logging.getLogger(__name__).warning(
+                    "Card %s removed locally; venue %s authorization unusable", card_id, existing["bar_id"])
+        else:
+            logging.getLogger(__name__).warning(
+                "Card %s removed locally; venue %s has no connected account", card_id, existing["bar_id"])
+
     delete_query = PaymentCard.__table__.delete().where(PaymentCard.id == card_id)
     await database.execute(delete_query)

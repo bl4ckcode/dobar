@@ -54,5 +54,10 @@ sealed class PaymentEvent with _$PaymentEvent {
     int? replacementCardId,
     BillingAddress? billingAddress,
   }) = AddSavedCard;
+  const factory PaymentEvent.addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  }) = AddMercadoPagoCard;
   const factory PaymentEvent.deleteSavedCard(int cardId) = DeleteSavedCard;
 }

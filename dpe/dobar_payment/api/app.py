@@ -24,7 +24,10 @@ from .schemas import (
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
-    MercadoPagoRefreshRequest,
+    MercadoPagoDeleteCardRequest,
+MercadoPagoRefreshRequest,
+MercadoPagoSaveCardRequest,
+MercadoPagoSavedCardResponse,
     PaymentStatusResponse,
     PixGenerateRequest,
     PixGenerateResponse,
@@ -290,6 +293,20 @@ def create_app(
     @app.post("/mercadopago/oauth/refresh", response_model=MercadoPagoCredentialResponse)
     async def mercadopago_refresh(request: MercadoPagoRefreshRequest):
         response, status_code = await MercadoPagoRoutes.refresh(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/cards", response_model=MercadoPagoSavedCardResponse)
+    async def mercadopago_save_card(request: MercadoPagoSaveCardRequest):
+        response, status_code = await MercadoPagoRoutes.save_card(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/cards/delete")
+    async def mercadopago_delete_card(request: MercadoPagoDeleteCardRequest):
+        response, status_code = await MercadoPagoRoutes.delete_card(request)
         if status_code != 200:
             raise HTTPException(status_code=status_code, detail=response.model_dump())
         return response
