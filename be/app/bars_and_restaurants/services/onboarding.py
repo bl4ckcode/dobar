@@ -14,7 +14,10 @@ from ..models.onboarding import OnboardingDraft, OnboardingAsset, OnboardingProj
 from . import bank_account_service as bank
 from .venue_location import geocode_address, valid_coordinates
 
-STEPS = ("find", "details", "receiving", "photos", "hours", "review")
+STEPS = ("find", "details", "photos", "hours", "review")
+# Venues now receive through their own Mercado Pago account (spec M01), so
+# "receiving" is no longer a step. Older clients may still send it: accepted, ignored.
+LEGACY_STEPS = ("receiving",)
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 TEXT_LIMITS = {"name": 200, "address": 1000, "phone_number": 30, "email": 254, "business_id": 50}
 PAYLOAD_KEYS = set(TEXT_LIMITS) | {"latitude", "longitude", "location_confirmed", "operating_hours", "menu_import_intent"}
@@ -112,8 +115,6 @@ def next_step(draft):
     if errors:
         return "details"
     for step in STEPS[2:-1]:
-        if step == "receiving" and draft.bank_summary and not draft.bank_summary.get("complete"):
-            return step
         if step == "hours" and hours_invalid(draft.payload.get("operating_hours")):
             return step
         if draft.steps.get(step) not in ("complete", "skipped"):
@@ -170,7 +171,7 @@ def serialize(db, draft):
     projection = db.get(OnboardingProjection, draft.bar_id) if draft.bar_id else None
     return {
         "id": draft.id, "version": draft.version, "payload": draft.payload,
-        "steps": draft.steps, "next_step": "photos" if any(a.status != "saved" for a in assets) and STEPS.index(next_step(draft)) > 3 else next_step(draft),
+        "steps": draft.steps, "next_step": "photos" if any(a.status != "saved" for a in assets) and STEPS.index(next_step(draft)) > STEPS.index("photos") else next_step(draft),
         "bank_summary": draft.bank_summary, "updated_at": draft.updated_at.isoformat() + "Z",
         "bar_id": draft.bar_id, "status": "created" if draft.bar_id else "draft",
         "projection_status": "ready" if projection and projection.completed_at else "pending",
@@ -197,7 +198,7 @@ def patch(db, user, draft_id, request):
     draft = owned(db, draft_id, user, lock=True)
     editable(draft, request.version)
     validate_partial(request.payload)
-    if set(request.steps) - set(STEPS) or any(s in ("find", "details", "review") and v == "skipped" for s, v in request.steps.items()):
+    if set(request.steps) - set(STEPS) - set(LEGACY_STEPS) or any(s in ("find", "details", "review") and v == "skipped" for s, v in request.steps.items()):
         raise APIError.validation_error("Invalid step")
     payload = {**draft.payload, **request.payload}
     if "address" in request.payload:
@@ -244,9 +245,12 @@ def finalize(db, user, draft_id, request):
             p.update(latitude=coordinates[0], longitude=coordinates[1], location_confirmed=True)
             draft.payload = p
     errors = identity_errors(p)
-    account = bank_plain(draft)
+    # Legacy receiving data is obsolete: without the key it cannot be read, so discard it.
+    account = bank_plain(draft) if bank.ENCRYPTION_KEY else None
     if account and validate_bank(account):
-        errors["bank_account"] = [validate_bank(account)]
+        # Left by an older client; payouts no longer depend on it, so an
+        # unfinished account is dropped instead of blocking the venue.
+        account = None
     hours = p.get("operating_hours")
     if hours is not None:
         for key, day in hours.items():

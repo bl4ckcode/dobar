@@ -102,15 +102,35 @@ def test_bank_fail_closed_and_masked_resume(db, monkeypatch):
     monkeypatch.setattr(bank, "ENCRYPTION_KEY", "isolated-test-key")
     draft = service.patch(db, OWNER, draft.id, DraftPatch(version=2, bank_account=data))
     assert draft.bank_summary["complete"] is False
-    assert service.next_step(draft) == "receiving"
     assert draft.bank_encrypted != "123"
     result = service.serialize(db, draft)
     assert "bank_encrypted" not in result and "bank_account" not in result
-    with pytest.raises(APIError):
-        service.finalize(db, OWNER, draft.id, DraftFinalize(version=3, operation_key="finalize_test_001"))
-    db.rollback()
     draft = service.patch(db, OWNER, draft.id, DraftPatch(version=3, bank_account=None))
     assert draft.bank_summary is None
+
+
+def test_receiving_is_no_longer_a_step(db, monkeypatch):
+    """M01: venues receive through Mercado Pago; old drafts and clients still work."""
+    monkeypatch.setattr(bank, "ENCRYPTION_KEY", "isolated-test-key")
+    assert "receiving" not in service.STEPS
+    draft = ready(db)
+    # An older client left an unfinished receiving account and still sends the step.
+    draft = service.patch(db, OWNER, draft.id, DraftPatch(version=2, bank_account={"method": "pix", "pix_key": "123", "pix_key_type": "cnpj"}, steps={"receiving": "complete"}))
+    assert service.next_step(draft) != "receiving"
+    assert service.serialize(db, draft)["next_step"] in service.STEPS
+    result = service.finalize(db, OWNER, draft.id, DraftFinalize(version=3, operation_key="finalize_test_001"))
+    assert result.bar_id is not None
+    assert db.query(BarBankAccount).count() == 0
+
+
+def test_legacy_bank_discarded_without_encryption_key(db, monkeypatch):
+    monkeypatch.setattr(bank, "ENCRYPTION_KEY", "isolated-test-key")
+    draft = ready(db)
+    draft = service.patch(db, OWNER, draft.id, DraftPatch(version=2, bank_account={"method": "pix", "pix_key": "123", "pix_key_type": "cnpj"}))
+    monkeypatch.setattr(bank, "ENCRYPTION_KEY", None)
+    result = service.finalize(db, OWNER, draft.id, DraftFinalize(version=3, operation_key="finalize_test_001"))
+    assert result.bar_id is not None and result.bank_encrypted is None
+    assert db.query(BarBankAccount).count() == 0
 
 
 def test_optional_contact_and_replay_do_not_duplicate(db, monkeypatch):

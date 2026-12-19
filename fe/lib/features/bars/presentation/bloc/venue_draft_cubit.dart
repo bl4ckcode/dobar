@@ -42,8 +42,6 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
   VenueDraftCubit(this.repository) : super(const VenueDraftState());
   Map<String, dynamic> payload = {};
   Map<String, String> steps = {};
-  Map<String, dynamic>? bank;
-  bool _bankChanged = false;
   int _revision = 0;
   Timer? _debounce;
   String? _createKey;
@@ -115,8 +113,6 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
   void _accept(VenueDraft draft) {
     payload = Map.of(draft.payload);
     steps = Map.of(draft.steps);
-    bank = null;
-    _bankChanged = false;
     _revision = 0;
     _finalizeKey = null;
     _finalizeVersion = null;
@@ -125,7 +121,7 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
       phase: draft.barId != null ? VenuePhase.created : VenuePhase.editing,
       draft: draft,
       save: DraftSaveStatus.saved,
-      step: venueSteps.indexOf(draft.nextStep),
+      step: venueStepIndex(draft.nextStep),
       busy: false,
     );
   }
@@ -136,14 +132,6 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
     _changed();
   }
 
-  void editBank(Map<String, dynamic>? value) {
-    if (state.phase != VenuePhase.editing || state.busy) return;
-    bank = value == null ? null : Map.of(value);
-    _bankChanged = true;
-    _changed();
-  }
-
-  bool get bankChanged => _bankChanged;
   bool get hasPendingUpload => _upload != null;
   void _changed() {
     _revision++;
@@ -181,8 +169,6 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
   Future<bool> _saveOnce() async {
     final draft = state.draft!;
     final revision = _revision;
-    final sentBankChanged = _bankChanged;
-    final sentBank = bank == null ? null : Map<String, dynamic>.of(bank!);
     _emit(save: DraftSaveStatus.saving);
     try {
       final saved = await repository.save(
@@ -190,12 +176,9 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
         draft.version,
         Map.of(payload),
         Map.of(steps),
-        bankChanged: sentBankChanged,
-        bank: sentBank,
       );
       if (revision == _revision) {
         payload = Map.of(saved.payload);
-        _bankChanged = false;
       }
       _emit(
         draft: saved,
@@ -229,18 +212,13 @@ class VenueDraftCubit extends Cubit<VenueDraftState> {
   Future<bool> next({bool skip = false}) async {
     if (state.busy || state.phase != VenuePhase.editing) return false;
     final key = venueSteps[state.step];
-    if (skip && state.step >= 2 && state.step <= 4) {
-      if (key == 'receiving') {
-        bank = null;
-        _bankChanged = true;
-      }
-      if (key == 'hours') payload = {...payload, 'operating_hours': null};
+    if (skip && key == 'hours') {
+      payload = {...payload, 'operating_hours': null};
     }
     steps = {...steps, key: skip ? 'skipped' : 'complete'};
     _changed();
     if (!await save()) return false;
-    if (key == 'receiving') bank = null;
-    _emit(step: min(state.step + 1, 5));
+    _emit(step: min(state.step + 1, venueReviewStep));
     return true;
   }
 

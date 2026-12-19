@@ -1,11 +1,20 @@
-const venueSteps = [
-  'find',
-  'details',
-  'receiving',
-  'photos',
-  'hours',
-  'review',
-];
+/// Venue registration steps. Receiving money is no longer a step: the venue
+/// connects its own Mercado Pago account once created (spec M01).
+const venueSteps = ['find', 'details', 'photos', 'hours', 'review'];
+const venueFindStep = 0;
+const venueDetailsStep = 1;
+const venuePhotosStep = 2;
+const venueHoursStep = 3;
+const venueReviewStep = 4;
+
+/// Index of a step named by the server. A draft saved before the receiving
+/// step was removed may still point at it; it resumes at photos.
+int venueStepIndex(String? name) {
+  final index = venueSteps.indexOf(name ?? '');
+  if (index >= 0) return index;
+  return name == 'receiving' ? venuePhotosStep : venueFindStep;
+}
+
 const venueDays = [
   'monday',
   'tuesday',

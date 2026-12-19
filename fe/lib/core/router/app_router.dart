@@ -13,6 +13,7 @@ import 'package:barz/features/checkin/presentation/checkin_gate.dart';
 import 'dart:async';
 import 'package:barz/features/session/presentation/entry_coordinator.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
+import 'package:barz/features/session/presentation/bloc/session_event.dart';
 import 'package:barz/features/session/data/storage/invitation_intent_store.dart';
 import 'package:barz/features/session/domain/models/invitation_intent.dart';
 import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
@@ -325,6 +326,8 @@ final appRouter = GoRouter(
           builder: (context, state) => MercadoPagoReturnNotice(
             result: state.uri.queryParameters['mercadopago'],
             reason: state.uri.queryParameters['reason'],
+            barId: int.tryParse(state.uri.queryParameters['bar_id'] ?? ''),
+            onVenue: _selectReturnedVenue,
             cleanPath: AppRoute.businessSettings.path,
             child: const BusinessSettingsPage(),
           ),
@@ -533,3 +536,15 @@ final appRouter = GoRouter(
     ),
   ],
 );
+
+/// Reselects the venue a Mercado Pago connection was started from, when the
+/// signed-in user still has access to it (spec M01).
+Future<void> _selectReturnedVenue(int barId) async {
+  final bloc = getItInjector<SessionBloc>();
+  final state = await bloc.initializeForEntry();
+  if (state is! SessionReady) return;
+  final session = state.session;
+  if (session.activeBar?.barId == barId) return;
+  if (!session.barAccess.any((b) => b.barId == barId)) return;
+  bloc.add(SessionEvent.switchActiveBar(barId: barId));
+}

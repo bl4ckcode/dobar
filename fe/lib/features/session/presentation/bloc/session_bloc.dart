@@ -39,6 +39,25 @@ class SessionBloc extends Bloc<SessionEvent, SessionState> {
     on<SwitchToBusinessMode>(_onSwitchToBusinessMode);
   }
 
+  /// Persists the active venue whenever it changes, whichever event changed it.
+  @override
+  void onChange(Change<SessionState> change) {
+    super.onChange(change);
+    final next = change.nextState;
+    if (next is! SessionReady) return;
+    final barId = next.session.activeBar?.barId;
+    final previous = change.currentState;
+    final previousBarId = previous is SessionReady
+        ? previous.session.activeBar?.barId
+        : null;
+    if (barId == null || barId == previousBarId) return;
+    try {
+      unawaited(_sessionUsecase.rememberActiveBar(next.session.user.id, barId));
+    } catch (_) {
+      // Remembering the venue is best effort.
+    }
+  }
+
   Future<SessionState>? _entryInitialization;
   int _generation = 0;
 

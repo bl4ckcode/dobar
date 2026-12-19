@@ -223,22 +223,27 @@ void main() {
     expect(repo.createKeys.length, 2);
     expect(repo.createKeys.toSet().length, 1);
   });
-  test(
-    'bank values remain editable in memory after autosave and clear after leaving',
-    () async {
-      final repo = DraftFake();
-      final c = VenueDraftCubit(repo);
-      addTearDown(c.close);
-      await c.start();
-      c.goStep(2);
-      c.editBank({'method': 'pix', 'pix_key': 'unfinished'});
-      await c.save();
-      expect(c.bank!['pix_key'], 'unfinished');
-      await c.next(skip: true);
-      expect(c.bank, null);
-      expect(c.steps['receiving'], 'skipped');
-    },
-  );
+  test('registration has no receiving step; old drafts resume at photos', () async {
+    expect(venueSteps, ['find', 'details', 'photos', 'hours', 'review']);
+    expect(venueStepIndex('receiving'), venuePhotosStep);
+    expect(venueStepIndex('unknown'), venueFindStep);
+    final repo = DraftFake()
+      ..value = const VenueDraft(
+        id: 'draft-1',
+        version: 1,
+        payload: {},
+        steps: {},
+        nextStep: 'receiving',
+      );
+    final c = VenueDraftCubit(repo);
+    addTearDown(c.close);
+    await c.start();
+    expect(c.state.step, venuePhotosStep);
+    await c.next(skip: true);
+    expect(c.steps['photos'], 'skipped');
+    expect(c.steps.containsKey('receiving'), false);
+    expect(c.state.step, venueHoursStep);
+  });
   test(
     'upload retry retains its operation key and failed upload can be removed',
     () async {

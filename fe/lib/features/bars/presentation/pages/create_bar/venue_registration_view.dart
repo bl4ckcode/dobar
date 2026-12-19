@@ -71,11 +71,18 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
   String _stepLabel(int index) => [
     t.b02_find,
     t.b02_details,
-    t.b02_receiving,
     t.b02_photos,
     t.b02_hours,
     t.b02_review,
   ][index];
+
+  /// The step that owns a field the server rejected.
+  int _fieldStep(String field) => switch (field) {
+    'operating_hours' => venueHoursStep,
+    'assets' => venuePhotosStep,
+    'location_confirmed' || 'address' => venueFindStep,
+    _ => venueDetailsStep,
+  };
   String _status(String? s) => switch (s) {
     'complete' => t.b02_complete,
     'skipped' => t.b02_later,
@@ -108,8 +115,8 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
       }
       return;
     }
-    if (cubit.state.step == 3 && cubit.hasPendingUpload) return;
-    if (skip && cubit.state.step == 3) {
+    if (cubit.state.step == venuePhotosStep && cubit.hasPendingUpload) return;
+    if (skip && cubit.state.step == venuePhotosStep) {
       final failed = cubit.state.draft!.assets
           .where((a) => a['status'] != 'saved')
           .toList();
@@ -265,7 +272,6 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
     String? Function(String?)? validator,
     void Function(String)? onChanged,
     String? initial,
-    bool bank = false,
   }) {
     final serverError = cubit.state.fieldErrors.containsKey(key);
     return Padding(
@@ -295,9 +301,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
           return error;
         },
         onChanged: onChanged ?? (v) => cubit.edit({key: v}),
-        autofillHints: bank
-            ? null
-            : key == 'email'
+        autofillHints: key == 'email'
             ? const [AutofillHints.email]
             : key == 'phone_number'
             ? const [AutofillHints.telephoneNumber]
@@ -444,135 +448,6 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
       ),
     ],
   );
-  Map<String, dynamic> get _bank => cubit.bank ?? {};
-  void _bankEdit(String key, String value) => cubit.editBank({
-    ..._bank,
-    key: value,
-    'method': _bank['method'] ?? 'pix',
-    'pix_key_type': key == 'pix_key_type'
-        ? value
-        : (_bank['pix_key_type'] ?? 'cnpj'),
-    'account_type': key == 'account_type'
-        ? value
-        : (_bank['account_type'] ?? 'checking'),
-  });
-  Widget _receiving() {
-    final summary = cubit.bankChanged ? null : cubit.state.draft?.bankSummary;
-    if (summary != null && cubit.bank == null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _notice(t.vp_afterCreate),
-          Text(
-            summary['masked'] as String? ?? '',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
-          _notice(
-            summary['complete'] == true
-                ? t.b02_pendingVerification
-                : t.b02_partialBank,
-          ),
-          _button(t.b02_replace, () {
-            cubit.editBank({'method': summary['method']});
-          }),
-          const SizedBox(height: 8),
-          _button(t.b02_remove, () => cubit.editBank(null)),
-        ],
-      );
-    }
-    final method = _bank['method'] as String? ?? 'pix';
-    Widget bankField(String key, String label, {TextInputType? keyboard}) =>
-        _field(
-          key,
-          label,
-          bank: true,
-          keyboard: keyboard,
-          initial: _bank[key] as String? ?? '',
-          onChanged: (v) => _bankEdit(key, v),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // M01: in-app payments settle in the venue's Mercado Pago account,
-        // which can only be connected once the venue exists.
-        _notice(t.vp_afterCreate),
-        _notice(t.b02_optional),
-        Wrap(
-          spacing: 8,
-          children: ['pix', 'bank']
-              .map(
-                (m) => ChoiceChip(
-                  label: Text(m == 'pix' ? t.b02_pix : t.b02_bank),
-                  selected: method == m,
-                  onSelected: (_) {
-                    _unfocus();
-                    cubit.editBank({'method': m});
-                  },
-                ),
-              )
-              .toList(),
-        ),
-        const SizedBox(height: 20),
-        if (method == 'pix') ...[
-          DropdownButtonFormField<String>(
-            initialValue: _bank['pix_key_type'] as String? ?? 'cnpj',
-            decoration: InputDecoration(labelText: t.b02_pixType),
-            items: ['cpf', 'cnpj', 'email', 'phone', 'random']
-                .map(
-                  (k) => DropdownMenuItem(
-                    value: k,
-                    child: Text(switch (k) {
-                      'email' => t.b02_email,
-                      'phone' => t.b02_phone,
-                      'random' => t.b02_random,
-                      _ => k.toUpperCase(),
-                    }),
-                  ),
-                )
-                .toList(),
-            onChanged: (v) => _bankEdit('pix_key_type', v!),
-          ),
-          const SizedBox(height: 18),
-          bankField('pix_key', t.b02_pixKey),
-        ] else ...[
-          bankField(
-            'bank_code',
-            t.b02_bankCode,
-            keyboard: TextInputType.number,
-          ),
-          bankField(
-            'branch_code',
-            t.b02_branch,
-            keyboard: TextInputType.number,
-          ),
-          bankField(
-            'account_number',
-            t.b02_account,
-            keyboard: TextInputType.number,
-          ),
-          DropdownButtonFormField<String>(
-            initialValue: _bank['account_type'] as String? ?? 'checking',
-            decoration: InputDecoration(labelText: t.b02_accountType),
-            items: [
-              DropdownMenuItem(value: 'checking', child: Text(t.b02_checking)),
-              DropdownMenuItem(value: 'savings', child: Text(t.b02_savings)),
-            ],
-            onChanged: (v) => _bankEdit('account_type', v!),
-          ),
-          const SizedBox(height: 18),
-          bankField('account_holder_name', t.b02_holder),
-          bankField(
-            'holder_document',
-            t.b02_document,
-            keyboard: TextInputType.number,
-          ),
-        ],
-        _button(t.b02_remove, () => cubit.editBank(null)),
-      ],
-    );
-  }
-
   Future<void> _pick(String slot) async {
     _unfocus();
     try {
@@ -785,28 +660,21 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
         ],
       ),
     );
-    final summary = state.draft!.bankSummary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         section(
-          1,
+          venueDetailsStep,
           '${p['name'] ?? t.b02_unnamed}\n${p['address'] ?? ''}\n${p['phone_number'] ?? ''}\n${p['email'] ?? ''}',
         ),
         section(
-          2,
-          summary == null
-              ? t.b02_later
-              : '${summary['masked']}\n${summary['complete'] == true ? t.b02_pendingVerification : t.b02_partialBank}',
-        ),
-        section(
-          3,
+          venuePhotosStep,
           state.draft!.assets.isEmpty
               ? t.b02_later
               : state.draft!.assets.map((a) => a['filename']).join('\n'),
         ),
         section(
-          4,
+          venueHoursStep,
           p['operating_hours'] == null
               ? t.b02_later
               : [
@@ -908,7 +776,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
                     const SizedBox(height: 8),
                     Text(
                       d.barId == null
-                          ? '${t.b02_draft} · ${_stepLabel(venueSteps.indexOf(d.nextStep))}'
+                          ? '${t.b02_draft} · ${_stepLabel(venueStepIndex(d.nextStep))}'
                           : t.b02_created,
                     ),
                     if (d.updatedAt != null)
@@ -1003,11 +871,10 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
                 ),
                 const SizedBox(height: 24),
                 switch (state.step) {
-                  0 => _find(),
-                  1 => _details(),
-                  2 => _receiving(),
-                  3 => _photos(state),
-                  4 => _hours(),
+                  venueFindStep => _find(),
+                  venueDetailsStep => _details(),
+                  venuePhotosStep => _photos(state),
+                  venueHoursStep => _hours(),
                   _ => _review(state),
                 },
               ],
@@ -1026,7 +893,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
             tilePadding: EdgeInsets.zero,
             title: Text(t.b02_step(state.step + 1, _stepLabel(state.step))),
             children: [
-              for (var i = 0; i < 6; i++)
+              for (var i = 0; i < venueSteps.length; i++)
                 ListTile(
                   title: Text(_stepLabel(i)),
                   subtitle: Text(_status(state.draft!.steps[venueSteps[i]])),
@@ -1042,7 +909,7 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (var i = 0; i < 6; i++)
+            for (var i = 0; i < venueSteps.length; i++)
               Expanded(
                 child: Semantics(
                   selected: i == state.step,
@@ -1118,28 +985,8 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
           _button(t.b02_signIn, () => AppRoute.login.go(context)),
         for (final field in state.fieldErrors.keys)
           TextButton(
-            onPressed: () => _go(
-              field == 'bank_account'
-                  ? 2
-                  : field == 'operating_hours'
-                  ? 4
-                  : field == 'assets'
-                  ? 3
-                  : field == 'location_confirmed' || field == 'address'
-                  ? 0
-                  : 1,
-            ),
-            child: Text(
-              '${t.b02_edit}: ${_stepLabel(field == 'bank_account'
-                  ? 2
-                  : field == 'operating_hours'
-                  ? 4
-                  : field == 'assets'
-                  ? 3
-                  : field == 'location_confirmed' || field == 'address'
-                  ? 0
-                  : 1)}',
-            ),
+            onPressed: () => _go(_fieldStep(field)),
+            child: Text('${t.b02_edit}: ${_stepLabel(_fieldStep(field))}'),
           ),
         if (state.fieldErrors.isNotEmpty || state.errorStatus != null)
           _notice(
@@ -1245,7 +1092,8 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
                                           ? null
                                           : () => _go(state.step - 1),
                                     ),
-                                  if (state.step >= 2 && state.step <= 4)
+                                  if (state.step == venuePhotosStep ||
+                                      state.step == venueHoursStep)
                                     _button(
                                       t.b02_skip,
                                       state.busy || cubit.hasPendingUpload
@@ -1253,12 +1101,14 @@ class _VenueRegistrationViewState extends State<VenueRegistrationView> {
                                           : () => _next(skip: true),
                                     ),
                                   _button(
-                                    state.step == 5 ? t.b02_create : t.b02_next,
+                                    state.step == venueReviewStep
+                                        ? t.b02_create
+                                        : t.b02_next,
                                     state.busy || cubit.hasPendingUpload
                                         ? null
                                         : () {
                                             _unfocus();
-                                            if (state.step == 5) {
+                                            if (state.step == venueReviewStep) {
                                               cubit.finalize();
                                             } else {
                                               _next();

@@ -5,9 +5,14 @@ import 'package:barz/l10n/app_localizations.dart';
 /// Shows the outcome of a Mercado Pago connection once, when the backend
 /// callback sends the owner back with `?mercadopago=connected|error&reason=…`
 /// (spec M01), then drops the query so a reload does not repeat it.
+///
+/// The return is a full page load on web, so the venue that started the
+/// connection comes back as `bar_id` and is reselected through [onVenue].
 class MercadoPagoReturnNotice extends StatefulWidget {
   final String? result;
   final String? reason;
+  final int? barId;
+  final void Function(int barId)? onVenue;
   final String cleanPath;
   final Widget child;
 
@@ -15,6 +20,8 @@ class MercadoPagoReturnNotice extends StatefulWidget {
     super.key,
     required this.result,
     required this.reason,
+    this.barId,
+    this.onVenue,
     required this.cleanPath,
     required this.child,
   });
@@ -29,6 +36,8 @@ class _MercadoPagoReturnNoticeState extends State<MercadoPagoReturnNotice> {
   void initState() {
     super.initState();
     if (widget.result == null) return;
+    final barId = widget.barId;
+    if (barId != null) widget.onVenue?.call(barId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final t = AppLocalizations.of(context)!;
