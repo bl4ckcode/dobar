@@ -123,6 +123,16 @@ def test_receiving_is_no_longer_a_step(db, monkeypatch):
     assert db.query(BarBankAccount).count() == 0
 
 
+def test_legacy_bank_discarded_without_encryption_key(db, monkeypatch):
+    monkeypatch.setattr(bank, "ENCRYPTION_KEY", "isolated-test-key")
+    draft = ready(db)
+    draft = service.patch(db, OWNER, draft.id, DraftPatch(version=2, bank_account={"method": "pix", "pix_key": "123", "pix_key_type": "cnpj"}))
+    monkeypatch.setattr(bank, "ENCRYPTION_KEY", None)
+    result = service.finalize(db, OWNER, draft.id, DraftFinalize(version=3, operation_key="finalize_test_001"))
+    assert result.bar_id is not None and result.bank_encrypted is None
+    assert db.query(BarBankAccount).count() == 0
+
+
 def test_optional_contact_and_replay_do_not_duplicate(db, monkeypatch):
     monkeypatch.setattr(bank, "ENCRYPTION_KEY", "isolated-test-key")
     draft = ready(db)

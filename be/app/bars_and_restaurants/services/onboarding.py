@@ -245,7 +245,8 @@ def finalize(db, user, draft_id, request):
             p.update(latitude=coordinates[0], longitude=coordinates[1], location_confirmed=True)
             draft.payload = p
     errors = identity_errors(p)
-    account = bank_plain(draft)
+    # Legacy receiving data is obsolete: without the key it cannot be read, so discard it.
+    account = bank_plain(draft) if bank.ENCRYPTION_KEY else None
     if account and validate_bank(account):
         # Left by an older client; payouts no longer depend on it, so an
         # unfinished account is dropped instead of blocking the venue.
