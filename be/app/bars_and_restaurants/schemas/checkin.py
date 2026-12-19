@@ -14,6 +14,10 @@ class CheckinCreate(BaseModel):
     table_number: Optional[str] = Field(default=None, max_length=120)
 
 
+class CheckinLocationUpdate(BaseModel):
+    table_number: str = Field(min_length=1, max_length=120)
+
+
 class CheckinResponse(BaseModel):
     id: int
     user_id: int

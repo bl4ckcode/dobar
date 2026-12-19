@@ -28,7 +28,10 @@ from .schemas import (
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
-    MercadoPagoRefreshRequest,
+    MercadoPagoDeleteCardRequest,
+MercadoPagoRefreshRequest,
+MercadoPagoSaveCardRequest,
+MercadoPagoSavedCardResponse,
     PaymentMethodTypeAPI,
     PaymentStatusResponse,
     PixGenerateRequest,
@@ -277,6 +280,8 @@ class PaymentRoutes:
                     )
                 if payment_method.issuer_id:
                     charge_kwargs["payment_method"]["issuer_id"] = payment_method.issuer_id
+                if payment_method.customer_id:
+                    charge_kwargs["payment_method"]["customer_id"] = payment_method.customer_id
             elif payment_method.type == PaymentMethodTypeAPI.PIX:
                 pm = {
                     "type": "pix",
@@ -1075,6 +1080,54 @@ class MercadoPagoRoutes:
             return MercadoPagoRoutes._unavailable(request_id)
         result = await gateway.refresh_credential(request.seller_credential)
         return MercadoPagoRoutes._credential_response(result, request_id)
+
+    @staticmethod
+    def _plain_error(result: Dict[str, Any], request_id: str) -> tuple[ErrorResponse, int]:
+        code = result.get("error_code", "GATEWAY_ERROR")
+        return (
+            ErrorResponse(
+                error_code=code,
+                message=result.get("message", "Mercado Pago request failed"),
+                request_id=request_id,
+            ),
+            error_code_to_http_status(code),
+        )
+
+    @staticmethod
+    async def save_card(
+        request: MercadoPagoSaveCardRequest,
+    ) -> tuple[MercadoPagoSavedCardResponse | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.save_card(
+            request.card_token,
+            customer=request.customer,
+            idempotency_key=request.idempotency_key,
+            seller_credential=request.seller_credential,
+            customer_id=request.customer_id,
+        )
+        if result.get("status") == "error":
+            return MercadoPagoRoutes._plain_error(result, request_id)
+        return MercadoPagoSavedCardResponse.model_validate(
+            {k: v for k, v in result.items() if k in MercadoPagoSavedCardResponse.model_fields and v is not None}
+        ), 200
+
+    @staticmethod
+    async def delete_card(
+        request: MercadoPagoDeleteCardRequest,
+    ) -> tuple[Dict[str, Any] | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.delete_card(
+            request.customer_id, request.card_id, seller_credential=request.seller_credential
+        )
+        if result.get("status") == "error":
+            return MercadoPagoRoutes._plain_error(result, request_id)
+        return {"deleted": True}, 200
 
     @staticmethod
     async def process_webhook(

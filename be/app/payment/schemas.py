@@ -212,6 +212,17 @@ class CardCreate(BaseModel):
         return value
 
 
+# Bump when the consent text shown before saving a card changes; the app sends the
+# version the user accepted and it is stored with the card.
+CARD_CONSENT_VERSION = "2026-12"
+
+
+class MercadoPagoCardCreate(BaseModel):
+    bar_id: int
+    card_token: str = Field(min_length=1, max_length=256, repr=False)
+    consent_version: str = Field(min_length=1, max_length=20)
+
+
 class CardResponse(BaseModel):
     id: int
     user_id: int
@@ -224,7 +235,13 @@ class CardResponse(BaseModel):
     created_at: datetime
     updated_at: datetime | None = None
     is_usable: bool = False
-    
+    provider: str = "pagarme"
+    bar_id: int | None = None
+    bar_name: str | None = None
+    issuer_id: str | None = None
+    provider_card_id: str | None = None
+    consented_at: datetime | None = None
+
     class Config:
         from_attributes = True
 

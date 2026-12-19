@@ -50,14 +50,14 @@ async def customer_for_payment(db, user_id):
     return result
 
 
-async def resolve_payment_method(db, user_id, method, provider=None):
+async def resolve_payment_method(db, user_id, method, provider=None, bar_id=None):
     result = {"type": method["type"], "installments": method.get("installments", 1)}
     if result["type"] == "pix":
         return result
     if result["type"] != "card":
         raise APIError.validation_error("Unsupported payment method")
     if (provider or venue_accounts.purchase_provider()) == venue_accounts.PROVIDER:
-        return _mercadopago_card(method)
+        return await _mercadopago_card(db, user_id, method, bar_id)
     saved_id = method.get("payment_method_id")
     if saved_id:
         card = await db.fetch_one(PaymentCard.__table__.select().where(
@@ -77,21 +77,37 @@ async def resolve_payment_method(db, user_id, method, provider=None):
     return result
 
 
-def _mercadopago_card(method):
-    """One-off Mercado Pago card: token and method id come from Mercado Pago's app-side tokenization."""
-    if method.get("payment_method_id"):
-        raise APIError.validation_error(
-            "Saved cards are not available at this venue yet",
-            details={"payment_method_id": ["Enter the card details again"]},
-        )
+async def _mercadopago_card(db, user_id, method, bar_id):
+    """Mercado Pago card: token and method id come from app-side tokenization.
+
+    A saved card is paid with a fresh token the app builds from the card id plus
+    the CVV; it only works at the venue whose account holds the card.
+    """
     token, provider_method_id = method.get("token"), method.get("provider_method_id")
+    saved_id = method.get("payment_method_id")
+    saved = None
+    if saved_id:
+        saved = await db.fetch_one(PaymentCard.__table__.select().where(
+            PaymentCard.id == saved_id, PaymentCard.user_id == user_id))
+        if not saved:
+            raise APIError.not_found("Saved card")
+        if saved["provider"] != venue_accounts.PROVIDER or not saved["provider_customer_id"] \
+                or (bar_id is not None and saved["bar_id"] != bar_id):
+            raise APIError.validation_error(
+                "This card is not saved for this venue",
+                details={"payment_method_id": ["Enter the card details again"]})
+        provider_method_id = provider_method_id or saved["brand"]
     if not isinstance(token, str) or not isinstance(provider_method_id, str):
         raise APIError.validation_error("A fresh Mercado Pago card token is required")
     token, provider_method_id = token.strip(), provider_method_id.strip()
     if not token or not provider_method_id:
         raise APIError.validation_error("A fresh Mercado Pago card token is required")
     result = {"type": "card", "installments": 1, "token": token, "provider_method_id": provider_method_id}
-    if method.get("issuer_id"):
+    if saved:
+        result["customer_id"] = saved["provider_customer_id"]
+        if saved["issuer_id"]:
+            result["issuer_id"] = saved["issuer_id"]
+    if method.get("issuer_id") and "issuer_id" not in result:
         result["issuer_id"] = str(method["issuer_id"])
     return result
 
@@ -126,7 +142,9 @@ async def owned_order(db, user_id, order_id, lock=False):
 
 
 async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_bar_id=None, expected_amount=None, currency="BRL", country="BR"):
-    method = await resolve_payment_method(db, user_id, method)
+    # Saved Mercado Pago cards are venue-bound, so the order's venue is needed first.
+    method = await resolve_payment_method(
+        db, user_id, method, bar_id=(await owned_order(db, user_id, order_id))["bar_id"])
     customer = await customer_for_payment(db, user_id)
     path = f"/payments/v2/charge/{order_id}"
     client_key = key or f"order-{order_id}"

@@ -69,31 +69,16 @@ class _CartPageContent extends StatefulWidget {
 }
 
 class _CartPageContentState extends State<_CartPageContent> {
-  final _tableController = TextEditingController();
-  final _locationNoteController = TextEditingController();
   final _instructionsController = TextEditingController();
 
-  String? _selectedSpotId;
-  int _tableNumber = 0;
   int? _lastLoadedBarId;
   int? _gateAttemptedBarId;
-  String? _prefilledCheckinKey;
-  bool _isCheckoutPending = false;
   CartModel? _lastLoadedCart;
 
   @override
   void dispose() {
-    _tableController.dispose();
-    _locationNoteController.dispose();
     _instructionsController.dispose();
     super.dispose();
-  }
-
-  void _updateTableNumber(int delta) {
-    setState(() {
-      _tableNumber = (_tableNumber + delta).clamp(0, 999);
-      _tableController.text = _tableNumber > 0 ? _tableNumber.toString() : '';
-    });
   }
 
   void _listenToCartState(BuildContext context, CartState state) {
@@ -115,26 +100,6 @@ class _CartPageContentState extends State<_CartPageContent> {
       _lastLoadedBarId = barId;
       context.read<CartBloc>().add(cart_event.LoadCheckoutConfig(barId: barId));
     }
-
-    if (state is CartLoaded &&
-        state.spotAvailability != null &&
-        _isCheckoutPending) {
-      if (state.spotAvailability!.isAvailable) {
-        _isCheckoutPending = false;
-        _proceedToCheckout(context, state.cart, _selectedSpotId);
-      } else {
-        _isCheckoutPending = false;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              state.spotAvailability!.message ??
-                  AppLocalizations.of(context)!.cart_spot_not_available,
-            ),
-            backgroundColor: errorRed,
-          ),
-        );
-      }
-    }
   }
 
   Future<void> _handleCheckout(BuildContext context) async {
@@ -147,36 +112,10 @@ class _CartPageContentState extends State<_CartPageContent> {
       return;
     }
 
-    final locationConfig = state.locationConfig;
-    final method = locationConfig?.method ?? LocationMethod.tableNumber;
-
-    String? locationIdentifier;
-    if (method == LocationMethod.tableNumber) {
-      locationIdentifier = _tableController.text;
-    } else if (method == LocationMethod.spotList) {
-      locationIdentifier = _selectedSpotId;
-      if (locationIdentifier != null) {
-        context.read<CartBloc>().add(
-          cart_event.CheckSpotAvailability(
-            barId: state.barId ?? 0,
-            spotId: locationIdentifier,
-          ),
-        );
-        _isCheckoutPending = true;
-        return;
-      }
-    } else {
-      locationIdentifier = _locationNoteController.text;
-    }
-
-    _proceedToCheckout(context, state.cart, locationIdentifier);
+    _proceedToCheckout(context, state.cart);
   }
 
-  void _proceedToCheckout(
-    BuildContext context,
-    CartModel cart,
-    String? locationIdentifier,
-  ) {
+  void _proceedToCheckout(BuildContext context, CartModel cart) {
     final items = cart.items
         .map(
           (item) => CartItem(
@@ -204,7 +143,6 @@ class _CartPageContentState extends State<_CartPageContent> {
       total: cart.total,
       bundleSavings: cart.bundleSavings,
       coupon: coupon,
-      locationIdentifier: locationIdentifier,
       instructions: _instructionsController.text.isNotEmpty
           ? _instructionsController.text
           : null,
@@ -247,37 +185,6 @@ class _CartPageContentState extends State<_CartPageContent> {
                         lastSyncTimestamp,
                       ) {
                         _lastLoadedCart = cart;
-                        final active = checkinState.activeCheckin;
-                        final location = active?.tableNumber;
-                        final venueId = barId ?? cart.items.firstOrNull?.barId;
-                        final prefillKey =
-                            '${active?.id}:$venueId:${locationConfig?.method}:$location';
-                        if (checkinState.isCheckedIn &&
-                            active?.barId == venueId &&
-                            location != null &&
-                            locationConfig != null &&
-                            _prefilledCheckinKey != prefillKey) {
-                          _prefilledCheckinKey = prefillKey;
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (!mounted) return;
-                            setState(() {
-                              switch (locationConfig.method) {
-                                case LocationMethod.tableNumber:
-                                  _tableNumber = int.tryParse(location) ?? 0;
-                                  _tableController.text = location;
-                                case LocationMethod.spotList:
-                                  _selectedSpotId =
-                                      locationConfig.spots.any(
-                                        (spot) => spot.id == location,
-                                      )
-                                      ? location
-                                      : null;
-                                case LocationMethod.freeText:
-                                  _locationNoteController.text = location;
-                              }
-                            });
-                          });
-                        }
                         if (cart.items.isEmpty) {
                           return _buildEmptyState(
                             context,
@@ -334,8 +241,6 @@ class _CartPageContentState extends State<_CartPageContent> {
                                     subtotal: result.total + result.discount,
                                     total: result.total,
                                     bundleSavings: result.discount,
-                                    locationIdentifier:
-                                        result.locationIdentifier,
                                     pendingResult: result,
                                   ),
                                 );
@@ -457,7 +362,7 @@ class _CartPageContentState extends State<_CartPageContent> {
                       const SizedBox(height: 16),
                       const _ActivePromotions(),
                       const SizedBox(height: 16),
-                      _buildWhereAreYouSection(context, isDark),
+                      _buildNotesSection(context, isDark),
                       const SizedBox(height: 48),
                     ],
                   ),
@@ -626,7 +531,7 @@ class _CartPageContentState extends State<_CartPageContent> {
     );
   }
 
-  Widget _buildWhereAreYouSection(BuildContext context, bool isDark) {
+  Widget _buildNotesSection(BuildContext context, bool isDark) {
     final l10n = AppLocalizations.of(context)!;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -642,165 +547,20 @@ class _CartPageContentState extends State<_CartPageContent> {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.location_on_outlined,
-                color: isDark ? textOnDark : textPrimary,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                l10n.cart_location_question,
-                style: TextStyle(
-                  color: isDark ? textOnDark : textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+      child: TextField(
+        controller: _instructionsController,
+        decoration: InputDecoration(
+          labelText: l10n.cart_notes_label,
+          hintText: l10n.cart_notes_hint,
+          filled: true,
+          fillColor: isDark ? barzDark : surfaceMuted,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
           ),
-          const SizedBox(height: 16),
-          BlocBuilder<CartBloc, CartState>(
-            builder: (context, state) {
-              final config = (state is CartLoaded)
-                  ? state.locationConfig
-                  : null;
-              final method = config?.method ?? LocationMethod.tableNumber;
-
-              if (method == LocationMethod.tableNumber) {
-                return Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: isDark ? barzDark : surfaceMuted,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      _buildSpinnerButton(
-                        icon: Icons.remove,
-                        onTap: () => _updateTableNumber(-1),
-                        isDark: isDark,
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _tableController,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: isDark ? textOnDark : textPrimary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                          ),
-                          decoration: InputDecoration(
-                            border: InputBorder.none,
-                            hintText: l10n.cart_table_number_hint,
-                            hintStyle: TextStyle(
-                              color: isDark ? textTertiary : textSecondary,
-                              fontWeight: FontWeight.normal,
-                            ),
-                          ),
-                          onChanged: (val) {
-                            setState(() {
-                              _tableNumber = int.tryParse(val) ?? 0;
-                            });
-                          },
-                        ),
-                      ),
-                      _buildSpinnerButton(
-                        icon: Icons.add,
-                        onTap: () => _updateTableNumber(1),
-                        isDark: isDark,
-                      ),
-                    ],
-                  ),
-                );
-              } else if (method == LocationMethod.spotList) {
-                final spots = config?.spots ?? [];
-                return DropdownButtonFormField<String>(
-                  initialValue: _selectedSpotId,
-                  items: spots
-                      .map(
-                        (spot) => DropdownMenuItem(
-                          value: spot.id,
-                          child: Text(spot.name),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    setState(() => _selectedSpotId = val);
-                  },
-                  dropdownColor: isDark ? barzDarkLight : surfaceWhite,
-                  decoration: InputDecoration(
-                    filled: true,
-                    fillColor: isDark ? barzDark : surfaceMuted,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    prefixIcon: const Icon(Icons.place),
-                    hintText: l10n.cart_select_location,
-                  ),
-                );
-              } else {
-                return TextField(
-                  controller: _locationNoteController,
-                  decoration: InputDecoration(
-                    labelText: l10n.cart_location_label,
-                    hintText: l10n.cart_location_hint,
-                    filled: true,
-                    fillColor: isDark ? barzDark : surfaceMuted,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    prefixIcon: const Icon(Icons.pin_drop),
-                  ),
-                );
-              }
-            },
-          ),
-          const SizedBox(height: 16),
-          Divider(color: isDark ? barzDarkMuted : surfaceDim),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _instructionsController,
-            decoration: InputDecoration(
-              labelText: l10n.cart_notes_label,
-              hintText: l10n.cart_notes_hint,
-              filled: true,
-              fillColor: isDark ? barzDark : surfaceMuted,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
-              ),
-              prefixIcon: const Icon(Icons.comment),
-            ),
-            maxLines: 2,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSpinnerButton({
-    required IconData icon,
-    required VoidCallback onTap,
-    required bool isDark,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          prefixIcon: const Icon(Icons.comment),
         ),
-        child: Icon(icon, color: isDark ? textOnDark : textPrimary),
+        maxLines: 2,
       ),
     );
   }

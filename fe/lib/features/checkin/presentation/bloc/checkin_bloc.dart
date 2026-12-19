@@ -81,6 +81,15 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
       (event, emit) => emit(state.copyWith(tableNumber: event.tableNumber)),
     );
     on<ConfirmCheckin>(_onConfirmCheckin);
+    on<UpdateCheckinLocation>((event, emit) async {
+      try {
+        final updated = await repository.updateLocation(event.tableNumber);
+        emit(state.copyWith(activeCheckin: updated, clearError: true));
+        event.completion.complete(null);
+      } on CheckinException catch (error) {
+        event.completion.complete(error.code);
+      }
+    });
     on<Checkout>((event, emit) async {
       try {
         await repository.end();
@@ -100,6 +109,12 @@ class CheckinBloc extends Bloc<CheckinEvent, CheckinState> {
         ),
       );
     });
+  }
+
+  Future<String?> updateLocation(String tableNumber) {
+    final completion = Completer<String?>();
+    add(UpdateCheckinLocation(tableNumber, completion));
+    return completion.future;
   }
 
   Future<bool> refresh({int? barId}) {

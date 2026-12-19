@@ -8,6 +8,7 @@ abstract class CheckinRepository {
     required LocationModel location,
     String? tableNumber,
   });
+  Future<CheckinModel> updateLocation(String tableNumber);
   Future<void> end();
 }
 

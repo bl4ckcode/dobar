@@ -187,10 +187,10 @@ class DPEClient:
             "http_status": response.status_code,
         }
     
-    async def _mercadopago(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    async def _mercadopago(self, path: str, body: Dict[str, Any], prefix: str = "oauth/") -> Dict[str, Any]:
         client = await self._get_client()
         try:
-            response = await client.post(f"/mercadopago/oauth/{path}", json=body, headers=self._headers())
+            response = await client.post(f"/mercadopago/{prefix}{path}", json=body, headers=self._headers())
         except httpx.HTTPError as exc:
             # Callers treat an error dict as a controlled failure; a transport
             # error must not surface as a 500 mid-OAuth-callback.
@@ -222,6 +222,27 @@ class DPEClient:
 
     async def mercadopago_refresh(self, seller_credential: str) -> Dict[str, Any]:
         return await self._mercadopago("refresh", {"seller_credential": seller_credential})
+
+    async def mercadopago_save_card(
+        self, seller_credential: str, card_token: str, customer: Dict[str, Any],
+        idempotency_key: str, customer_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "seller_credential": seller_credential, "card_token": card_token,
+            "customer": customer, "idempotency_key": idempotency_key,
+        }
+        if customer_id:
+            body["customer_id"] = customer_id
+        return await self._mercadopago("", body, prefix="cards")
+
+    async def mercadopago_delete_card(
+        self, seller_credential: str, customer_id: str, card_id: str
+    ) -> Dict[str, Any]:
+        return await self._mercadopago(
+            "delete",
+            {"seller_credential": seller_credential, "customer_id": customer_id, "card_id": card_id},
+            prefix="cards/",
+        )
 
     async def get_payment(self, payment_id: str) -> Dict[str, Any]:
         client = await self._get_client()

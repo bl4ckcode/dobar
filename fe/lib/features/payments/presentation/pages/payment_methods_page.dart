@@ -68,6 +68,8 @@ class PaymentMethodsPage extends StatelessWidget {
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           if (card.isDefault) Text(l10n.payment_default_badge),
+                          if (card.isMercadoPago && card.barName != null)
+                            Text(l10n.saved_card_at_venue(card.barName!)),
                           Text(
                             l10n.payment_expires_label(
                               '${card.expiryMonth?.toString().padLeft(2, '0') ?? '--'}/${card.expiryYear ?? '----'}',
@@ -76,13 +78,16 @@ class PaymentMethodsPage extends StatelessWidget {
                         ],
                       ),
                     ),
-                    ProfileRow(
-                      icon: LucideIcons.credit_card,
-                      title: l10n.profile_replace_card,
-                      onTap: state.isProcessing
-                          ? null
-                          : () => _showAddCardSheet(context, replacement: card),
-                    ),
+                    // Venue cards are replaced by removing and saving again at checkout.
+                    if (!card.isMercadoPago)
+                      ProfileRow(
+                        icon: LucideIcons.credit_card,
+                        title: l10n.profile_replace_card,
+                        onTap: state.isProcessing
+                            ? null
+                            : () =>
+                                  _showAddCardSheet(context, replacement: card),
+                      ),
                     ProfileRow(
                       icon: LucideIcons.trash,
                       title: l10n.remove,

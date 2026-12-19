@@ -23,6 +23,11 @@ abstract class PaymentRepository {
     bool isDefault = false,
     BillingAddress? billingAddress,
   });
+  Future<Either<Failure, PaymentMethod>> addMercadoPagoCard({
+    required int barId,
+    required String cardToken,
+    required String consentVersion,
+  });
   Future<Either<Failure, bool>> deleteSavedCard(int cardId);
   Future<Either<Failure, Transaction>> processPayment(PaymentRequest request);
   Future<Either<Failure, PixPaymentResponse>> initiatePixPayment(

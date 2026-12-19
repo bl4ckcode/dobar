@@ -24,6 +24,7 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
     on<ClearPaymentError>(_onClearError);
     on<LoadSavedCards>(_onLoadSavedCards);
     on<AddSavedCard>(_onAddSavedCard);
+    on<AddMercadoPagoCard>(_onAddMercadoPagoCard);
     on<DeleteSavedCard>(_onDeleteSavedCard);
   }
 
@@ -320,6 +321,27 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
           state.copyWith(isProcessing: false, savedCards: cards, error: error),
         );
       },
+    );
+  }
+
+  /// Saved after consent, once a payment went through. A failure is silent for the
+  /// order (it is already paid) but surfaces as an error the page can show.
+  Future<void> _onAddMercadoPagoCard(
+    AddMercadoPagoCard event,
+    Emitter<PaymentState> emit,
+  ) async {
+    final result = await _usecase.addMercadoPagoCard(
+      barId: event.barId,
+      cardToken: event.cardToken,
+      consentVersion: event.consentVersion,
+    );
+    result.fold(
+      (failure) => emit(state.copyWith(error: failure.errorMessage)),
+      (card) => emit(
+        state.copyWith(
+          savedCards: [...state.savedCards.where((c) => c.id != card.id), card],
+        ),
+      ),
     );
   }
 

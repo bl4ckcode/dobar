@@ -27,6 +27,15 @@ class PaymentCard(Base):
     exp_month = Column(Integer, nullable=False)
     exp_year = Column(Integer, nullable=False)
     is_default = Column(Integer, default=0) # SQLite/general boolean workaround
+    # Mercado Pago cards belong to one venue's account (and the buyer's customer
+    # there); rows without a provider are legacy Pagar.me cards.
+    provider = Column(String(20), nullable=True, default="pagarme", server_default="pagarme")
+    bar_id = Column(Integer, ForeignKey("bars.id", ondelete="CASCADE"), index=True, nullable=True)
+    provider_customer_id = Column(String(64), nullable=True)
+    provider_card_id = Column(String(64), nullable=True)
+    issuer_id = Column(String(40), nullable=True)
+    consent_version = Column(String(20), nullable=True)
+    consented_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

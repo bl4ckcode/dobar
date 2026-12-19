@@ -285,3 +285,94 @@ def test_webhook_signature():
     assert not verify_webhook_signature("whsec", header, "req-1", "123456", now=now + 3600)
     assert not verify_webhook_signature("whsec", None, "req-1", "123456", now=now)
     assert not verify_webhook_signature("", header, "req-1", "123456", now=now)
+
+
+async def test_save_card_reuses_customer_found_by_email():
+    card = {
+        "id": "card-1",
+        "last_four_digits": "6351",
+        "expiration_month": 11,
+        "expiration_year": 2030,
+        "payment_method": {"id": "master"},
+        "issuer": {"id": 24},
+    }
+    gateway, rec = make_gateway(
+        [httpx.Response(200, json={"results": [{"id": "cust-9"}]}), httpx.Response(201, json=card)]
+    )
+    result = await gateway.save_card(
+        "tok-1", customer=CUSTOMER, idempotency_key="save-1", seller_credential=sealed(gateway)
+    )
+    assert result["customer_id"] == "cust-9"
+    assert result["card_id"] == "card-1"
+    assert result["last_four"] == "6351"
+    assert result["brand"] == "master"
+    assert result["issuer_id"] == "24"
+    assert rec.requests[0].url.path == "/v1/customers/search"
+    assert rec.requests[1].url.path == "/v1/customers/cust-9/cards"
+    assert body_of(rec.requests[1]) == {"token": "tok-1"}
+    assert rec.requests[1].headers["Authorization"].endswith("-seller")
+
+
+async def test_save_card_creates_customer_when_missing():
+    gateway, rec = make_gateway(
+        [
+            httpx.Response(200, json={"results": []}),
+            httpx.Response(201, json={"id": "cust-new"}),
+            httpx.Response(201, json={"id": "card-2", "payment_method": {"id": "visa"}}),
+        ]
+    )
+    result = await gateway.save_card(
+        "tok-2", customer=CUSTOMER, idempotency_key="save-2", seller_credential=sealed(gateway)
+    )
+    assert result["customer_id"] == "cust-new"
+    create = body_of(rec.requests[1])
+    assert create["email"] == "ana@example.com"
+    assert create["identification"] == {"type": "CPF", "number": "12345678909"}
+
+
+async def test_save_card_provider_rejection_is_validation_error():
+    gateway, _ = make_gateway([httpx.Response(400, json={"cause": [{"code": "205"}]})])
+    result = await gateway.save_card(
+        "tok-3",
+        customer=CUSTOMER,
+        idempotency_key="save-3",
+        seller_credential=sealed(gateway),
+        customer_id="cust-9",
+    )
+    assert result["status"] == "error"
+    assert result["error_code"] == "VALIDATION_ERROR"
+
+
+async def test_delete_card_treats_missing_card_as_deleted():
+    gateway, rec = make_gateway([httpx.Response(404, json={})])
+    result = await gateway.delete_card("cust-9", "card-1", seller_credential=sealed(gateway))
+    assert result["success"] is True
+    assert rec.requests[0].method == "DELETE"
+    assert rec.requests[0].url.path == "/v1/customers/cust-9/cards/card-1"
+
+
+async def test_delete_card_surfaces_revoked_seller():
+    gateway, _ = make_gateway([httpx.Response(401, json={})])
+    result = await gateway.delete_card("cust-9", "card-1", seller_credential=sealed(gateway))
+    assert result["error_code"] == "SELLER_UNAUTHORIZED"
+
+
+async def test_charge_with_saved_card_pays_as_customer():
+    gateway, rec = make_gateway(
+        [httpx.Response(201, json={"id": 1, "status": "approved", "transaction_amount": 10.0})]
+    )
+    await gateway.create_charge(
+        10.0,
+        "BRL",
+        customer=CUSTOMER,
+        payment_method={
+            "type": "card",
+            "token": "tok-9",
+            "payment_method_id": "master",
+            "customer_id": "cust-9",
+        },
+        idempotency_key="pay-1",
+        seller_credential=sealed(gateway),
+        amount_cents=1000,
+    )
+    assert body_of(rec.requests[0])["payer"] == {"type": "customer", "id": "cust-9"}
