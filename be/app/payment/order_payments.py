@@ -213,9 +213,25 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             IdempotencyKey.key != key
         ))
         for attempt in attempts:
-            previous = attempt["response_body"].get("result", {})
-            if not attempt_failed(previous):
+            attempt_body = attempt["response_body"] or {}
+            previous = attempt_body.get("result", {})
+            if attempt_failed(previous):
+                continue
+            if cached or attempt_body.get("fingerprint") != fingerprint:
                 raise APIError.conflict("Resume the existing payment attempt before starting another")
+            # The same payment under a new client key (e.g. the app lost the key after
+            # a provider 5xx): resume the unresolved attempt with its own key, so the
+            # provider's idempotency still prevents a second charge.
+            key, cached = attempt["key"], attempt
+            client_key = attempt_body.get("client_key") or client_key
+            if previous and previous.get("http_status", 200) < 500 \
+                    and previous.get("error_code") not in venue_accounts.SELLER_ERRORS:
+                raise_payment_error(previous)
+                result = dict(previous)
+                if order["payment_status"] == "paid":
+                    result["status"] = "succeeded"
+                return result
+            break
         account = None
         if venue_accounts.mercadopago_purchases_enabled():
             # Checked before the attempt is recorded, so an unconnected venue
