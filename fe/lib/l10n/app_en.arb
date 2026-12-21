@@ -1686,5 +1686,14 @@
         "type": "String"
       }
     }
-  }
+  },
+  "home_wireframe_title": "Home",
+  "home_wireframe_promotions": "Drinks/Cashback Promotions",
+  "home_wireframe_promotions_subtitle": "Discover exclusive deals",
+  "home_wireframe_venues": "Bars/Restaurants Exclusive",
+  "home_wireframe_venues_subtitle": "Partner venues near you",
+  "home_wireframe_drinks": "Drinks Section",
+  "home_wireframe_drinks_subtitle": "Browse our menu",
+  "home_wireframe_welcome": "Welcome back!",
+  "home_wireframe_ready": "Ready to order?"
 }

@@ -15,6 +15,7 @@ class HomeConnectedHeader extends StatelessWidget {
   final VoidCallback? onNotificationTap;
   final bool isDark;
   final VoidCallback? onToggleTheme;
+  final Widget? trailing;
 
   const HomeConnectedHeader({
     super.key,
@@ -24,6 +25,7 @@ class HomeConnectedHeader extends StatelessWidget {
     this.onNotificationTap,
     this.isDark = false,
     this.onToggleTheme,
+    this.trailing,
   });
 
   @override
@@ -91,6 +93,7 @@ class HomeConnectedHeader extends StatelessWidget {
               size: 20,
             ),
           ),
+          ?trailing,
         ],
       ),
     );

@@ -77,6 +77,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     _lastSyncRequest = null;
 
     emit(currentState.copyWith(isLoading: true, barId: barId));
+    final loadingState = state;
 
     final itemsInput = currentState.cart.items
         .map(
@@ -95,6 +96,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     try {
       if (currentState.cart.items.isEmpty) {
         final pending = await cartUsecase.getPendingCheckout();
+        if (!identical(state, loadingState)) return;
         pendingCheckout = pending.fold((_) => null, (value) => value);
         if (pendingCheckout != null &&
             (barId == null || barId == pendingCheckout!.barId)) {
@@ -105,6 +107,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       final result = currentState.cart.items.isEmpty
           ? await cartUsecase.getCart()
           : await cartUsecase.syncCart(request);
+      if (!identical(state, loadingState)) return;
       result.fold(
         (failure) =>
             emit(currentState.copyWith(isLoading: false, barId: barId)),
@@ -116,6 +119,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
         ),
       );
     } catch (e) {
+      if (!identical(state, loadingState)) return;
       emit(currentState.copyWith(isLoading: false, barId: barId));
     }
   }

@@ -1,3 +1,5 @@
+import 'package:barz/features/cart/presentation/widgets/cart_toolbar_button.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:barz/ui/primitives/barz_app_bar.dart';
@@ -9,37 +11,41 @@ class HomeWireframe extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: const BarzAppBar(title: 'Home'),
+      appBar: BarzAppBar(
+        title: l10n.home_wireframe_title,
+        actions: const [CartToolbarButton(color: textOnDark)],
+      ),
       // Using gradient background for softer appearance
       body: Container(
         decoration: const BoxDecoration(gradient: yellowBackgroundGradient),
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            _buildWelcomeSection(),
+            _buildWelcomeSection(l10n),
             const SizedBox(height: 24),
-            _buildSectionTitle('Featured'),
+            _buildSectionTitle(l10n.featured),
             const SizedBox(height: 12),
             BarzCard(
               child: _buildCardContent(
                 icon: Icons.local_offer,
-                title: 'Drinks/Cashback Promotions',
-                subtitle: 'Discover exclusive deals',
+                title: l10n.home_wireframe_promotions,
+                subtitle: l10n.home_wireframe_promotions_subtitle,
               ),
             ).animate().fadeIn(delay: 100.ms).slideX(begin: -0.1, end: 0),
             BarzCard(
               child: _buildCardContent(
                 icon: Icons.store,
-                title: 'Bars/Restaurants Exclusive',
-                subtitle: 'Partner venues near you',
+                title: l10n.home_wireframe_venues,
+                subtitle: l10n.home_wireframe_venues_subtitle,
               ),
             ).animate().fadeIn(delay: 200.ms).slideX(begin: -0.1, end: 0),
             BarzCard(
               child: _buildCardContent(
                 icon: Icons.local_bar,
-                title: 'Drinks Section',
-                subtitle: 'Browse our menu',
+                title: l10n.home_wireframe_drinks,
+                subtitle: l10n.home_wireframe_drinks_subtitle,
               ),
             ).animate().fadeIn(delay: 300.ms).slideX(begin: -0.1, end: 0),
           ],
@@ -48,7 +54,7 @@ class HomeWireframe extends StatelessWidget {
     );
   }
 
-  Widget _buildWelcomeSection() {
+  Widget _buildWelcomeSection(AppLocalizations l10n) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -82,7 +88,7 @@ class HomeWireframe extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Welcome back!',
+                      l10n.home_wireframe_welcome,
                       style: TextStyle(
                         color: textOnDark,
                         fontSize: 20,
@@ -91,7 +97,7 @@ class HomeWireframe extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Ready to order?',
+                      l10n.home_wireframe_ready,
                       style: TextStyle(
                         color: textOnDark.withValues(alpha: 0.7),
                         fontSize: 14,

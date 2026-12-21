@@ -1,3 +1,4 @@
+import 'package:barz/features/cart/presentation/widgets/cart_toolbar_button.dart';
 import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_banner.dart';
 import 'package:flutter/material.dart';
@@ -206,6 +207,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
                       children: [
                         HomeConnectedHeader(
                           content: toolbar,
+                          trailing: const CartToolbarButton(),
                           unreadNotifications:
                               data?.userStatus?.unreadNotifications ?? 0,
                           isDark: isDark,

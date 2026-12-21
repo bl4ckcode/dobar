@@ -72,7 +72,10 @@ class _WireframeShellState extends State<WireframeShell> {
         : switch (index) {
             _homeTab => const HomeConnected(),
             _findTab => FindConnected(viewKey: _findConnectedKey),
-            _cartTab => const CartPage(showBackButton: false),
+            _cartTab => CartPage(
+              showBackButton: false,
+              onPendingBack: () => _onItemTapped(_homeTab),
+            ),
             _ => const ProfileWireframe(),
           };
     return KeyedSubtree(

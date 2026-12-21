@@ -197,7 +197,18 @@ class MercadoPagoGateway(PaymentGateway):
             cause = ",".join(str(c.get("code")) for c in causes if isinstance(c, dict))
         except ValueError:
             pass
-        _logger.warning("Mercado Pago API error status=%s causes=%s", status, cause or "-")
+        # Neither the request id nor the short error code carries payer data; the id
+        # is what Mercado Pago support needs to trace a failed call.
+        request_id = response.headers.get("x-request-id") or "-"
+        error = "-"
+        try:
+            error = str(response.json().get("error") or "-")[:60]
+        except (ValueError, AttributeError):
+            pass
+        _logger.warning(
+            "Mercado Pago API error status=%s error=%s causes=%s request_id=%s",
+            status, error, cause or "-", request_id,
+        )
         if status in (400, 422):
             return self._error("Mercado Pago rejected payment data", error_code="VALIDATION_ERROR")
         if status in (401, 403):

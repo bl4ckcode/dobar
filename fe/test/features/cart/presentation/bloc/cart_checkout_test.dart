@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:barz/features/bars/domain/repositories/abstract_bar_repository.dart';
 import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
@@ -95,6 +97,41 @@ void main() {
       expect(state.activePromotions, equals(tPromotions));
     },
   );
+
+  test('Loading the saved cart preserves items added while it loads', () async {
+    final requestStarted = Completer<void>();
+    final savedCart = Completer<CartModel>();
+    when(
+      () => mockCartUsecase.getPendingCheckout(),
+    ).thenAnswer((_) async => const Right(null));
+    when(() => mockCartUsecase.getCart()).thenAnswer((_) async {
+      requestStarted.complete();
+      return Right(await savedCart.future);
+    });
+
+    cartBloc.add(const LoadCart());
+    await requestStarted.future;
+
+    final itemAdded = cartBloc.stream.firstWhere(
+      (state) => state is CartLoaded && state.cart.items.isNotEmpty,
+    );
+    cartBloc.add(
+      const AddToCart(
+        menuItemId: 3,
+        barId: 7,
+        menuItemName: 'Water',
+        quantity: 1,
+        unitPrice: 5,
+      ),
+    );
+    await itemAdded;
+
+    savedCart.complete(tCartModel);
+    await Future<void>.delayed(Duration.zero);
+
+    final state = cartBloc.state as CartLoaded;
+    expect(state.cart.items.single.menuItemId, 3);
+  });
 
   test('Checkout calls usecase with correct parameters', () async {
     // Arrange
