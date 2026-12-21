@@ -319,13 +319,25 @@ def auth(user_id):
     return {"Authorization": f"Bearer {token}"}
 
 
-async def make_order(db, bar_id, created, status="pending", is_priority=False):
+async def make_order(db, bar_id, created, status="pending", is_priority=False, payment_status="paid"):
     ts = naive_utc(created)
     return await db.execute(Order.__table__.insert().values(
         user_id=CUSTOMER, bar_id=bar_id, status=status, total_price=10.0, subtotal=10.0,
         order_type="pickup", payment_method="pix", created_at=ts, updated_at=ts,
-        is_priority=is_priority,
+        is_priority=is_priority, payment_status=payment_status,
     ))
+
+
+async def test_live_hides_orders_until_paid(client, db, freeze_now):
+    """An unpaid order (Pix awaiting payment, declined card) never reaches the venue."""
+    now = sp(WED, 15, 0)
+    freeze_now(now)
+    paid = await make_order(db, BAR_NO_HOURS, now - timedelta(minutes=5))
+    awaiting = await make_order(db, BAR_NO_HOURS, now - timedelta(minutes=5), payment_status="pending")
+    declined = await make_order(db, BAR_NO_HOURS, now - timedelta(minutes=5), payment_status="failed")
+    ids = await live_ids(client, BAR_NO_HOURS)
+    assert paid in ids
+    assert awaiting not in ids and declined not in ids
 
 
 async def live_ids(client, bar_id, user_id=CASHIER):

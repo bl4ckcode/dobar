@@ -375,10 +375,34 @@ async def publish_payment(order, status):
     from app.bars_and_restaurants.services.connection_manager import manager
     event = {"type": "payment_status_update", "order_id": order["id"], "bar_id": order["bar_id"], "payment_status": status}
     try:
+        if status == "paid":
+            # Checkout no longer announces orders: the venue first hears of one here.
+            await manager.notify_bar(order["bar_id"], await new_order_event(order))
         await manager.notify_bar(order["bar_id"], event)
         await manager.notify_order(order["id"], event)
     except Exception:
         logging.getLogger(__name__).warning("Payment notification failed for order %s", order["id"])
+
+
+async def new_order_event(order):
+    """The venue's "new order" notice for a paid order."""
+    from app.bars_and_restaurants.models.cart_models import OrderItem
+    from app.database import database
+    row = dict(order)
+    items_count = await database.fetch_val(
+        select(func.coalesce(func.sum(OrderItem.quantity), 0)).where(OrderItem.order_id == row["id"])
+    )
+    return {
+        "type": "new_order",
+        "order_id": row["id"],
+        "bar_id": row["bar_id"],
+        "status": row.get("status") or "pending",
+        "total_price": float(row.get("total_price") or 0),
+        "items_count": int(items_count or 0),
+        "timestamp": datetime.utcnow().isoformat(),
+        "is_priority": bool(row.get("is_priority")),
+        "message": "🔔 New order received! Awaiting your confirmation",
+    }
 
 
 async def refundable_order(db, user_id, payment_id):
