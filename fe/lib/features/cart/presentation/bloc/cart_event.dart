@@ -31,6 +31,9 @@ sealed class CartEvent with _$CartEvent {
     List<String>? activePromotionIds,
   }) = Checkout;
   const factory CartEvent.syncCart() = SyncCart;
+
+  /// Drops all cart state (account change or logout).
+  const factory CartEvent.resetCart() = ResetCart;
   const factory CartEvent.updateActivePromotions({
     required List<String> activePromotionIds,
   }) = UpdateActivePromotions;

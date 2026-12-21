@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -120,6 +121,10 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected, received)
 
 
+_LOG_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_LOG_ERROR_CODE = re.compile(r"[a-z0-9_]{1,40}")
+
+
 class MercadoPagoGateway(PaymentGateway):
     GATEWAY_NAME = "mercadopago"
     SUPPORTED_CURRENCIES: Set[str] = {"BRL"}
@@ -197,12 +202,16 @@ class MercadoPagoGateway(PaymentGateway):
             cause = ",".join(str(c.get("code")) for c in causes if isinstance(c, dict))
         except ValueError:
             pass
-        # Neither the request id nor the short error code carries payer data; the id
-        # is what Mercado Pago support needs to trace a failed call.
-        request_id = response.headers.get("x-request-id") or "-"
+        # Only well-formed identifiers reach the log: anything else (free text a
+        # provider might echo) is dropped rather than truncated.
+        request_id = response.headers.get("x-request-id") or ""
+        if not _LOG_REQUEST_ID.fullmatch(request_id):
+            request_id = "-"
         error = "-"
         try:
-            error = str(response.json().get("error") or "-")[:60]
+            candidate = response.json().get("error")
+            if isinstance(candidate, str) and _LOG_ERROR_CODE.fullmatch(candidate):
+                error = candidate
         except (ValueError, AttributeError):
             pass
         _logger.warning(
