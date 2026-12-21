@@ -89,6 +89,17 @@ async def test_exchange_code_returns_sealed_credential_only():
     assert gateway.open_credential(result["seller_credential"])["access_token"] == "APP_USR-seller"
 
 
+async def test_exchange_code_requests_sandbox_token_only_when_enabled():
+    body = {"access_token": "APP_USR-seller", "refresh_token": "TG-r1", "expires_in": 100}
+    off, rec_off = make_gateway([httpx.Response(200, json=body)])
+    await off.exchange_code("TG-code")
+    assert "test_token" not in parse_qs(rec_off.requests[0].content.decode())
+
+    on, rec_on = make_gateway([httpx.Response(200, json=body)], MP_OAUTH_TEST_TOKEN="true")
+    await on.exchange_code("TG-code")
+    assert parse_qs(rec_on.requests[0].content.decode())["test_token"] == ["true"]
+
+
 async def test_refresh_uses_rotating_refresh_token():
     gateway, rec = make_gateway(
         [

@@ -147,6 +147,11 @@ class MercadoPagoGateway(PaymentGateway):
         self._webhook_secret = config.get("MP_WEBHOOK_SECRET") or ""
         self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
         self._timeout = float(config.get("MP_TIMEOUT_SECONDS") or 20)
+        # Sandbox only: a test seller authorizing a production marketplace app needs
+        # test_token=true on the code exchange, or its token is a production one.
+        self._oauth_test_token = str(config.get("MP_OAUTH_TEST_TOKEN") or "").strip().lower() in (
+            "1", "true", "yes",
+        )
         self._transport = transport
         keys = [k.strip() for k in (config.get("MP_CREDENTIAL_KEYS") or "").split(",") if k.strip()]
         self._fernet: Optional[MultiFernet] = None
@@ -329,6 +334,8 @@ class MercadoPagoGateway(PaymentGateway):
         }
         if code_verifier:
             form["code_verifier"] = code_verifier
+        if self._oauth_test_token:
+            form["test_token"] = "true"
         return await self._token(form)
 
     async def refresh_credential(self, seller_credential: str) -> Dict[str, Any]:

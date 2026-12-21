@@ -107,6 +107,7 @@ def _load_gateways_from_env() -> dict:
                     "MP_WEBHOOK_SECRET",
                     "MP_NOTIFICATION_URL",
                     "MP_APPLICATION_FEE_BPS",
+                    "MP_OAUTH_TEST_TOKEN",
                 )
             }
             mp_gateway = MercadoPagoGateway(config)
