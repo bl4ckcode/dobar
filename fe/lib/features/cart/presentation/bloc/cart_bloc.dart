@@ -28,6 +28,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     on<RemoveFromCart>(_onRemoveFromCart);
     on<DecreaseCartItem>(_onDecreaseCartItem);
     on<ClearCart>(_onClearCart);
+    on<ResetCart>(_onResetCart);
     on<Checkout>(_onCheckout);
     on<LoadCheckoutConfig>(_onLoadCheckoutConfig);
     on<UpdateActivePromotions>(_onUpdateActivePromotions);
@@ -77,6 +78,20 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     _lastSyncRequest = null;
 
     emit(currentState.copyWith(isLoading: true, barId: barId));
+    // Cart edits bump `version`; metadata-only updates (checkout config,
+    // promotions) do not, so they must not discard this load's result.
+    final loadingVersion = (state as CartLoaded).version;
+
+    // The state this load may still settle, or null when the cart was edited or
+    // replaced meanwhile. A superseded load only clears its own loading flag.
+    CartLoaded? settleable() {
+      final now = state;
+      if (now is CartLoaded && now.version == loadingVersion) return now;
+      if (now is CartLoaded && now.isLoading) {
+        emit(now.copyWith(isLoading: false));
+      }
+      return null;
+    }
 
     final itemsInput = currentState.cart.items
         .map(
@@ -95,6 +110,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     try {
       if (currentState.cart.items.isEmpty) {
         final pending = await cartUsecase.getPendingCheckout();
+        if (settleable() == null) return;
         pendingCheckout = pending.fold((_) => null, (value) => value);
         if (pendingCheckout != null &&
             (barId == null || barId == pendingCheckout!.barId)) {
@@ -105,18 +121,31 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       final result = currentState.cart.items.isEmpty
           ? await cartUsecase.getCart()
           : await cartUsecase.syncCart(request);
+      final base = settleable();
+      if (base == null) return;
       result.fold(
-        (failure) =>
-            emit(currentState.copyWith(isLoading: false, barId: barId)),
-        (serverCart) => emit(
-          CartLoaded(
-            cart: serverCart,
-            barId: barId ?? serverCart.items.firstOrNull?.barId,
-          ),
-        ),
+        (failure) => emit(base.copyWith(isLoading: false, barId: barId)),
+        (serverCart) {
+          final resolvedBarId = barId ?? serverCart.items.firstOrNull?.barId;
+          // Keep metadata that arrived while loading, unless it belongs to
+          // another venue.
+          final sameVenue = base.barId == resolvedBarId;
+          emit(
+            CartLoaded(
+              cart: serverCart,
+              barId: resolvedBarId,
+              locationConfig: sameVenue ? base.locationConfig : null,
+              activePromotions: sameVenue ? base.activePromotions : const [],
+              selectedPromotionIds: base.selectedPromotionIds,
+              version: base.version,
+            ),
+          );
+        },
       );
     } catch (e) {
-      emit(currentState.copyWith(isLoading: false, barId: barId));
+      final base = settleable();
+      if (base == null) return;
+      emit(base.copyWith(isLoading: false, barId: barId));
     }
   }
 
@@ -498,6 +527,14 @@ class CartBloc extends Bloc<CartEvent, CartState> {
         emit((state as CartLoaded).copyWith(isLoading: false));
       }
     }
+  }
+
+  /// The bloc is process-wide, so it must forget the previous account's cart
+  /// and pending order; this also supersedes any load still in flight.
+  void _onResetCart(ResetCart event, Emitter<CartState> emit) {
+    pendingCheckout = null;
+    _lastSyncRequest = null;
+    emit(const CartState.initial());
   }
 
   Future<void> _onClearCart(ClearCart event, Emitter<CartState> emit) async {

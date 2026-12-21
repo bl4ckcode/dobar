@@ -30,7 +30,14 @@ class CartPage extends StatefulWidget {
   final int? barId;
   final bool showBackButton;
 
-  const CartPage({super.key, this.barId, this.showBackButton = true});
+  final VoidCallback? onPendingBack;
+
+  const CartPage({
+    super.key,
+    this.barId,
+    this.showBackButton = true,
+    this.onPendingBack,
+  });
 
   @override
   State<CartPage> createState() => _CartPageState();
@@ -54,6 +61,7 @@ class _CartPageState extends State<CartPage> {
       child: _CartPageContent(
         showBackButton: widget.showBackButton,
         barId: widget.barId,
+        onPendingBack: widget.onPendingBack,
       ),
     );
   }
@@ -62,7 +70,13 @@ class _CartPageState extends State<CartPage> {
 class _CartPageContent extends StatefulWidget {
   final bool showBackButton;
   final int? barId;
-  const _CartPageContent({required this.showBackButton, this.barId});
+  final VoidCallback? onPendingBack;
+
+  const _CartPageContent({
+    required this.showBackButton,
+    this.barId,
+    this.onPendingBack,
+  });
 
   @override
   State<_CartPageContent> createState() => _CartPageContentState();
@@ -208,46 +222,67 @@ class _CartPageContentState extends State<_CartPageContent> {
                       },
                   checkoutSuccess: (result) {
                     _lastLoadedCart = null;
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(l10n.checkout_pending_order),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: () async {
-                                final venue = result.barId;
-                                if (venue == null ||
-                                    !await CheckinGate.ensure(context, venue) ||
-                                    !context.mounted) {
-                                  return;
+                    return Scaffold(
+                      backgroundColor: isDark ? barzDark : Colors.white,
+                      appBar: AppBar(
+                        title: Text(l10n.cart_title),
+                        automaticallyImplyLeading: false,
+                        leading: BackButton(
+                          onPressed:
+                              widget.onPendingBack ??
+                              () {
+                                if (context.canPop()) {
+                                  context.pop();
+                                } else {
+                                  AppRoute.home.go(context);
                                 }
-                                context.push(
-                                  AppRoute.checkout.path,
-                                  extra: CheckoutArguments(
-                                    items: result.items
-                                        .map(
-                                          (item) => CartItem(
-                                            id: item.menuItemId.toString(),
-                                            name: item.menuItemName,
-                                            description: '',
-                                            price: item.unitPrice,
-                                            quantity: item.quantity,
-                                          ),
-                                        )
-                                        .toList(),
-                                    subtotal: result.total + result.discount,
-                                    total: result.total,
-                                    bundleSavings: result.discount,
-                                    pendingResult: result,
-                                  ),
-                                );
                               },
-                              child: Text(l10n.checkout_resume_payment),
-                            ),
-                          ],
+                        ),
+                      ),
+                      body: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(l10n.checkout_pending_order),
+                              const SizedBox(height: 16),
+                              FilledButton(
+                                onPressed: () async {
+                                  final venue = result.barId;
+                                  if (venue == null ||
+                                      !await CheckinGate.ensure(
+                                        context,
+                                        venue,
+                                      ) ||
+                                      !context.mounted) {
+                                    return;
+                                  }
+                                  context.push(
+                                    AppRoute.checkout.path,
+                                    extra: CheckoutArguments(
+                                      items: result.items
+                                          .map(
+                                            (item) => CartItem(
+                                              id: item.menuItemId.toString(),
+                                              name: item.menuItemName,
+                                              description: '',
+                                              price: item.unitPrice,
+                                              quantity: item.quantity,
+                                            ),
+                                          )
+                                          .toList(),
+                                      subtotal: result.total + result.discount,
+                                      total: result.total,
+                                      bundleSavings: result.discount,
+                                      pendingResult: result,
+                                    ),
+                                  );
+                                },
+                                child: Text(l10n.checkout_resume_payment),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );

@@ -46,6 +46,8 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 - **C07-AC03** — Checkout confirms the check-in location or requests a valid delivery/table location and retains it on the resulting order.
 - **C07-AC04** — Order creation and payment retries preserve one logical order; mismatched venue/items and client-modified totals are rejected by server authority.
 
+- **C07-AC05** — From a pending payment, the customer can leave via the cart toolbar and reopen the cart from the trailing Home toolbar shortcut. The shortcut appears for a nonempty cart or a pending order with items, and reopening a pending order offers to resume its payment.
+
 ## Validation scenarios and evidence
 
 - Test valid/expired/ineligible codes, concurrent stock depletion, price update between menu and checkout, missing table and repeated checkout after timeout.

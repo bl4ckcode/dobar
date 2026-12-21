@@ -1348,5 +1348,14 @@
   "order_need_help": "¿Necesitas ayuda?",
   "order_support_description": "Te responderemos en breve.",
   "order_ready_description": "Ve al mostrador o espera al mesero.",
-  "order_toggle_theme": "Cambiar tema"
+  "order_toggle_theme": "Cambiar tema",
+  "home_wireframe_title": "Inicio",
+  "home_wireframe_promotions": "Promociones de bebidas y cashback",
+  "home_wireframe_promotions_subtitle": "Descubre ofertas exclusivas",
+  "home_wireframe_venues": "Bares y restaurantes exclusivos",
+  "home_wireframe_venues_subtitle": "Establecimientos asociados cerca de ti",
+  "home_wireframe_drinks": "Bebidas",
+  "home_wireframe_drinks_subtitle": "Explora nuestro menú",
+  "home_wireframe_welcome": "¡Te damos la bienvenida!",
+  "home_wireframe_ready": "¿Todo listo para pedir?"
 }

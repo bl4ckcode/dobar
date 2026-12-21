@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import logging
 import time
 from datetime import datetime, timedelta, timezone
@@ -120,6 +121,10 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected, received)
 
 
+_LOG_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_LOG_ERROR_CODE = re.compile(r"[a-z0-9_]{1,40}")
+
+
 class MercadoPagoGateway(PaymentGateway):
     GATEWAY_NAME = "mercadopago"
     SUPPORTED_CURRENCIES: Set[str] = {"BRL"}
@@ -197,7 +202,22 @@ class MercadoPagoGateway(PaymentGateway):
             cause = ",".join(str(c.get("code")) for c in causes if isinstance(c, dict))
         except ValueError:
             pass
-        _logger.warning("Mercado Pago API error status=%s causes=%s", status, cause or "-")
+        # Only well-formed identifiers reach the log: anything else (free text a
+        # provider might echo) is dropped rather than truncated.
+        request_id = response.headers.get("x-request-id") or ""
+        if not _LOG_REQUEST_ID.fullmatch(request_id):
+            request_id = "-"
+        error = "-"
+        try:
+            candidate = response.json().get("error")
+            if isinstance(candidate, str) and _LOG_ERROR_CODE.fullmatch(candidate):
+                error = candidate
+        except (ValueError, AttributeError):
+            pass
+        _logger.warning(
+            "Mercado Pago API error status=%s error=%s causes=%s request_id=%s",
+            status, error, cause or "-", request_id,
+        )
         if status in (400, 422):
             return self._error("Mercado Pago rejected payment data", error_code="VALIDATION_ERROR")
         if status in (401, 403):
