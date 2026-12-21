@@ -240,7 +240,7 @@ class PaymentNetworkDatasource implements PaymentDatasource {
       final key =
           idempotencyKey ??
           request.idempotencyKey ??
-          'order-${request.orderId}-charge';
+          IdempotencyKey.forPayment(request.orderId);
       final response = await dio.post(
         '${ApiEndpoints.baseUrl}${ApiEndpoints.paymentsV2Charge}',
         data: request.toJson(),
@@ -269,7 +269,7 @@ class PaymentNetworkDatasource implements PaymentDatasource {
       final key =
           idempotencyKey ??
           request.idempotencyKey ??
-          'order-${request.orderId}-charge';
+          IdempotencyKey.forPayment(request.orderId);
       final response = await dio.post(
         '${ApiEndpoints.baseUrl}${ApiEndpoints.paymentsV2Charge}',
         data: request.toJson(),

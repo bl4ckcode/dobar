@@ -445,6 +445,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         final orderId = _checkoutResult?.orderId;
         if (orderId != null) {
           _paymentAttemptKey = IdempotencyKey.forPayment(orderId);
+          _checkoutResult?.paymentAttemptKey = _paymentAttemptKey;
         }
       });
       return;
@@ -1048,12 +1049,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
       }
     }
 
+    final attemptKey = _paymentAttemptKey ??=
+        result.paymentAttemptKey ?? IdempotencyKey.forPayment(result.orderId);
+    // Keep the key with the checkout result so Back + Resume reuses it while
+    // the attempt is unresolved (a definitive failure rotates it below).
+    result.paymentAttemptKey = attemptKey;
+
     final request = PaymentRequest(
       orderId: result.orderId,
       barId: barId,
       amount: result.total,
-      idempotencyKey: _paymentAttemptKey ??=
-          result.paymentAttemptKey ?? 'order-${result.orderId}-charge',
+      idempotencyKey: attemptKey,
       paymentType: paymentType,
       paymentMethodId:
           debugCardToken == null &&
@@ -1156,6 +1162,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
     if (transaction?.isFailed == true && matches) {
       _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+      _checkoutResult?.paymentAttemptKey = _paymentAttemptKey;
       _debugCardToken = null;
       _clearMercadoPagoCard();
       _pixPollTimer?.cancel();
@@ -1216,6 +1223,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (const {400, 402, 422}.contains(state.paymentFailureStatus) &&
           expectedOrder != null) {
         _paymentAttemptKey = IdempotencyKey.forPayment(expectedOrder);
+        _checkoutResult?.paymentAttemptKey = _paymentAttemptKey;
         _debugCardToken = null;
         _clearMercadoPagoCard();
       }
