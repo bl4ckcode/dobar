@@ -123,6 +123,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
   MercadoPagoCardToken? _savedCardToken;
   String? _savedCardTokenFor;
 
+  /// What the customer chose when they tapped Pay. The charge uses this, not
+  /// the live selection, because the order is created after several awaits
+  /// (check-in, location, checkout) and a Mercado Pago venue rejects a card
+  /// charge without its token. Null when this page has not asked to pay.
+  _ChargeSelection? _charge;
+
   @override
   void initState() {
     super.initState();
@@ -329,13 +335,45 @@ class _CheckoutPageState extends State<CheckoutPage> {
   };
 
   /// Use the sandbox test card only when explicitly requested without a saved card.
-  bool get _debugTestCardActive =>
+  bool get _debugTestCardActive => _debugTestCardFor(_selectedCardId);
+
+  bool _debugTestCardFor(String? selectedId) =>
       kDebugMode &&
       const bool.fromEnvironment('PAGARME_DEBUG_TEST_CARD') &&
       const String.fromEnvironment(
         'PAGARME_PUBLIC_KEY',
       ).startsWith('pk_test_') &&
-      _selectedCardId == null;
+      selectedId == null;
+
+  /// Freezes the chosen payment method, with its Mercado Pago token when the
+  /// venue uses Mercado Pago. Null when a Mercado Pago card has no token.
+  _ChargeSelection? _captureCharge() {
+    final id = _selectedCardId;
+    final mercadoPago = _paymentConfig.isMercadoPago;
+    if (!mercadoPago || id == '__pix__') {
+      return _ChargeSelection(selectedId: id, mercadoPago: mercadoPago);
+    }
+    final card = id == _mpCardId
+        ? _mpCard
+        : (id != null && _savedCardTokenFor == id ? _savedCardToken : null);
+    if (card == null) return null;
+    return _ChargeSelection(selectedId: id, mercadoPago: true, card: card);
+  }
+
+  /// Captures the charge or tells the customer to pick a payment method.
+  bool _prepareCharge(BuildContext context) {
+    final charge = _captureCharge();
+    if (charge == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.payment_select_method),
+        ),
+      );
+      return false;
+    }
+    _charge = charge;
+    return true;
+  }
 
   /// Pagar.me approved test card (docs: checkout order skill, "Dados de teste").
   /// Tokenized provider-side with the public key, like a real card.
@@ -863,12 +901,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
     if (!await _ensureSavedCardToken() || !context.mounted) return;
     if (_checkoutResult != null) {
+      if (!_prepareCharge(context)) return;
       _initiatePaymentProcess(context, _checkoutResult!);
       return;
     }
     if (cartState is CheckoutSuccess) {
       // If we already have a successful checkout, just re-trigger payment process
       // (e.g. after adding a document)
+      if (!_prepareCharge(context)) return;
       _initiatePaymentProcess(context, cartState.result);
       return;
     }
@@ -911,6 +951,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       config: locationConfig,
     );
     if (location == null || !context.mounted) return;
+    if (!_prepareCharge(context)) return;
 
     setState(() => _isProcessing = true);
 
@@ -921,7 +962,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     context.read<CartBloc>().add(
       cart_event.Checkout(
         orderType: 'dine_in',
-        paymentMethod: _selectedCardId == '__pix__' ? 'pix' : 'credit_card',
+        paymentMethod: _charge?.selectedId == '__pix__' ? 'pix' : 'credit_card',
         tableNumber: location,
         specialInstructions: args.instructions,
         activePromotionIds: args.activePromotionIds,
@@ -951,6 +992,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   void _initiatePaymentProcess(BuildContext context, CheckoutResult result) {
+    // One Pay tap, one charge: a later checkout event needs a new tap.
+    final charge = _charge;
+    _charge = null;
     _checkoutResult = result;
     _cachedBarId = result.barId ?? _cachedBarId;
     if (const {
@@ -1009,11 +1053,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
       phone: user.phoneNumber,
     );
 
-    final paymentType = _selectedCardId?.startsWith('__pix__') == true
+    if (charge == null) {
+      if (mounted) setState(() => _isProcessing = false);
+      return;
+    }
+    final paymentType = charge.selectedId == '__pix__'
         ? PaymentType.pix
         : PaymentType.credit;
 
-    unawaited(_sendPayment(result, barId, customerInfo, paymentType));
+    unawaited(_sendPayment(result, barId, customerInfo, paymentType, charge));
   }
 
   Future<void> _sendPayment(
@@ -1021,19 +1069,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
     int barId,
     CustomerInfo customerInfo,
     PaymentType paymentType,
+    _ChargeSelection charge,
   ) async {
     String? debugCardToken;
-    final mpCard =
-        paymentType == PaymentType.credit && _paymentConfig.isMercadoPago
-        ? (_selectedCardId == _mpCardId
-              ? _mpCard
-              : (_savedCardTokenFor == _selectedCardId
-                    ? _savedCardToken
-                    : null))
-        : null;
+    final selectedId = charge.selectedId;
+    final mpCard = paymentType == PaymentType.credit ? charge.card : null;
     if (mpCard == null &&
         paymentType == PaymentType.credit &&
-        _debugTestCardActive) {
+        !charge.mercadoPago &&
+        _debugTestCardFor(selectedId)) {
       debugCardToken = _debugCardToken ??= await _debugTestCardToken();
       if (!mounted) return;
       if (debugCardToken == null) {
@@ -1064,17 +1108,17 @@ class _CheckoutPageState extends State<CheckoutPage> {
       paymentMethodId:
           debugCardToken == null &&
               paymentType == PaymentType.credit &&
-              _selectedCardId != null &&
-              !_selectedCardId!.startsWith('__')
-          ? int.tryParse(_selectedCardId!)
+              selectedId != null &&
+              !selectedId.startsWith('__')
+          ? int.tryParse(selectedId)
           : null,
       cardToken: mpCard?.token ?? debugCardToken,
       providerMethodId: mpCard?.paymentMethodId,
       issuerId: mpCard?.issuerId,
       customerInfo: customerInfo,
-      provider: _selectedCardId?.contains('apple') == true
+      provider: selectedId?.contains('apple') == true
           ? 'apple_pay'
-          : (_selectedCardId?.contains('google') == true ? 'google_pay' : null),
+          : (selectedId?.contains('google') == true ? 'google_pay' : null),
     );
 
     _debugLogPayload(request);
@@ -1087,10 +1131,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   void _listenToCartState(BuildContext context, CartState state) {
     if (state is CartLoaded) unawaited(_loadPaymentConfig());
-    if (state is CheckoutSuccess) {
+    // Only charge for a checkout this page asked for: the cart also reports a
+    // pending order it finds while syncing, and that must not start a charge.
+    if (state is CheckoutSuccess && _charge != null) {
       _initiatePaymentProcess(context, state.result);
     }
     if (state is CartError) {
+      _charge = null;
       if (mounted) setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(state.message), backgroundColor: Colors.red),
@@ -1347,6 +1394,21 @@ class _CheckoutPageState extends State<CheckoutPage> {
       ),
     );
   }
+}
+
+/// The payment method chosen when Pay was tapped (see `_charge`).
+class _ChargeSelection {
+  final String? selectedId;
+  final bool mercadoPago;
+
+  /// The one-use Mercado Pago token for a card at a Mercado Pago venue.
+  final MercadoPagoCardToken? card;
+
+  const _ChargeSelection({
+    required this.selectedId,
+    required this.mercadoPago,
+    this.card,
+  });
 }
 
 class _CircleIconButton extends StatelessWidget {
