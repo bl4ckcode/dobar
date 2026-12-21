@@ -217,7 +217,9 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             previous = attempt_body.get("result", {})
             if attempt_failed(previous):
                 continue
-            if cached or attempt_body.get("fingerprint") != fingerprint:
+            # An attempt with no recorded result is still in flight: never charge
+            # alongside it.
+            if cached or not previous or attempt_body.get("fingerprint") != fingerprint:
                 raise APIError.conflict("Resume the existing payment attempt before starting another")
             # The same payment under a new client key (e.g. the app lost the key after
             # a provider 5xx): resume the unresolved attempt with its own key, so the
