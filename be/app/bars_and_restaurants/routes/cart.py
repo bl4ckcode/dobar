@@ -12,7 +12,7 @@ import hashlib
 import json
 
 from app.payment.models import IdempotencyKey
-from app.payment.order_payments import customer_for_payment, resolve_payment_method, charge_order, operation_key, settle_order_rewards
+from app.payment.order_payments import attempt_failed, customer_for_payment, resolve_payment_method, charge_order, operation_key, settle_order_rewards
 from app.payment.venue_accounts import ensure_venue_can_take_payments
 from app.bars_and_restaurants.services.checkin import require_active_checkin
 
@@ -295,13 +295,16 @@ async def checkout_order_response(user_id, order_id):
     attempt = await database.fetch_one(IdempotencyKey.__table__.select().where(
         IdempotencyKey.user_id == user_id, IdempotencyKey.request_path == f"/payments/v2/charge/{order_id}"
     ).order_by(IdempotencyKey.id.desc()))
-    # A finished failure must not be resumed: the client starts a fresh key, so a
-    # different method (e.g. Pix after a rejected card) is not read as a retry.
+    # After a definitive rejection the attempt is closed: hand out a fresh key so
+    # any client (including older apps) starts a new attempt, e.g. Pix after a
+    # rejected card, instead of replaying the failed one. Unresolved attempts keep
+    # their key so they can be resumed.
     body = (attempt["response_body"] or {}) if attempt else {}
-    previous = body.get("result") or {}
-    failed = previous.get("status") in ("error", "failed", "declined") and previous.get("http_status", 200) < 500
+    attempt_key = body.get("client_key")
+    if attempt and attempt_failed(body.get("result")):
+        attempt_key = f"pay-{order_id}-{uuid.uuid4().hex}"
     return CheckoutResponse(
-        payment_attempt_key=None if failed else body.get("client_key"),
+        payment_attempt_key=attempt_key,
         order_id=order["id"], bar_id=order["bar_id"], status=order["status"],
         payment_status=order["payment_status"], payment_id=order["payment_id"],
         total=order["total_price"], discount=order["discount"] or 0,

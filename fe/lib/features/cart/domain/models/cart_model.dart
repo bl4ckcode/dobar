@@ -604,7 +604,9 @@ class SpotAvailability {
 
 class CheckoutResult {
   final int orderId;
-  final String? paymentAttemptKey;
+  // Mutable on purpose: the checkout page records the key of the attempt in
+  // flight so resuming the same pending order retries it instead of a new one.
+  String? paymentAttemptKey;
   final int? barId;
   final List<CartItemModel> items;
   final String? locationIdentifier;

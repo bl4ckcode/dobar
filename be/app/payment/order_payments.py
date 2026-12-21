@@ -131,6 +131,18 @@ def raise_payment_error(result):
     raise APIError(status_code=503, error_code=ErrorCode.SERVER_UNAVAILABLE, message=message)
 
 
+def attempt_failed(previous):
+    """True when a recorded charge ended in a definitive rejection.
+
+    Timeouts, 5xx and a provider "already processing" answer are unresolved: the
+    payment may still complete, so a different attempt must not be started.
+    """
+    previous = previous or {}
+    return previous.get("status") in ("error", "failed", "declined") \
+        and previous.get("http_status", 200) < 500 \
+        and previous.get("error_code") != "IDEMPOTENCY_CONFLICT"
+
+
 async def owned_order(db, user_id, order_id, lock=False):
     query = Order.__table__.select().where(Order.id == order_id, Order.user_id == user_id)
     if lock:
@@ -202,7 +214,7 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
         ))
         for attempt in attempts:
             previous = attempt["response_body"].get("result", {})
-            if previous.get("status") not in ("error", "failed", "declined") or previous.get("http_status", 200) >= 500:
+            if not attempt_failed(previous):
                 raise APIError.conflict("Resume the existing payment attempt before starting another")
         account = None
         if venue_accounts.mercadopago_purchases_enabled():
