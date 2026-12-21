@@ -295,8 +295,13 @@ async def checkout_order_response(user_id, order_id):
     attempt = await database.fetch_one(IdempotencyKey.__table__.select().where(
         IdempotencyKey.user_id == user_id, IdempotencyKey.request_path == f"/payments/v2/charge/{order_id}"
     ).order_by(IdempotencyKey.id.desc()))
+    # A finished failure must not be resumed: the client starts a fresh key, so a
+    # different method (e.g. Pix after a rejected card) is not read as a retry.
+    body = (attempt["response_body"] or {}) if attempt else {}
+    previous = body.get("result") or {}
+    failed = previous.get("status") in ("error", "failed", "declined") and previous.get("http_status", 200) < 500
     return CheckoutResponse(
-        payment_attempt_key=(attempt["response_body"] or {}).get("client_key") if attempt else None,
+        payment_attempt_key=None if failed else body.get("client_key"),
         order_id=order["id"], bar_id=order["bar_id"], status=order["status"],
         payment_status=order["payment_status"], payment_id=order["payment_id"],
         total=order["total_price"], discount=order["discount"] or 0,

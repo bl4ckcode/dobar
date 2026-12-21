@@ -90,6 +90,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
   int? _cachedBarId;
   CheckoutResult? _checkoutResult;
   String? _paymentAttemptKey;
+  // What the current key was used to pay with (method + card). The backend
+  // fingerprints each key, so a different method or card needs a new key.
+  String? _paymentAttemptSignature;
   // Debug test-card token, kept with _paymentAttemptKey: the backend fingerprints
   // the token, so a retry of the same attempt must reuse it.
   String? _debugCardToken;
@@ -1048,12 +1051,21 @@ class _CheckoutPageState extends State<CheckoutPage> {
       }
     }
 
+    final signature =
+        '${paymentType.name}|${mpCard?.token ?? debugCardToken ?? _selectedCardId}';
+    if (_paymentAttemptSignature != null &&
+        _paymentAttemptSignature != signature) {
+      _paymentAttemptKey = IdempotencyKey.forPayment(result.orderId);
+    }
+    _paymentAttemptSignature = signature;
+
     final request = PaymentRequest(
       orderId: result.orderId,
       barId: barId,
       amount: result.total,
       idempotencyKey: _paymentAttemptKey ??=
-          result.paymentAttemptKey ?? 'order-${result.orderId}-charge',
+          result.paymentAttemptKey ??
+          IdempotencyKey.forPayment(result.orderId),
       paymentType: paymentType,
       paymentMethodId:
           debugCardToken == null &&

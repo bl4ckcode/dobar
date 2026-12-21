@@ -194,7 +194,10 @@ class MercadoPagoGateway(PaymentGateway):
             body = response.json()
             causes = body.get("cause") or []
             # Codes only: provider bodies can echo payer data.
-            cause = ",".join(str(c.get("code")) for c in causes if isinstance(c, dict))
+            cause = ",".join(
+                f"{c.get('code')}:{str(c.get('description') or '')[:120]}"
+                for c in causes if isinstance(c, dict)
+            )
         except ValueError:
             pass
         _logger.warning("Mercado Pago API error status=%s causes=%s", status, cause or "-")
