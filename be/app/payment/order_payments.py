@@ -389,23 +389,63 @@ async def update_attempt_status(db, order_id, payment_id, provider_status):
 
 async def publish_payment(order, status):
     from app.bars_and_restaurants.services.connection_manager import manager
+    if status == "paid":
+        # Checkout no longer announces orders: the venue first hears of one here.
+        await announce_paid_order(order["id"])
     event = {"type": "payment_status_update", "order_id": order["id"], "bar_id": order["bar_id"], "payment_status": status}
     try:
-        if status == "paid":
-            # Checkout no longer announces orders: the venue first hears of one here.
-            await manager.notify_bar(order["bar_id"], await new_order_event(order))
         await manager.notify_bar(order["bar_id"], event)
         await manager.notify_order(order["id"], event)
     except Exception:
         logging.getLogger(__name__).warning("Payment notification failed for order %s", order["id"])
 
 
-async def new_order_event(order):
-    """The venue's "new order" notice for a paid order."""
+def _announcement_key(order_id):
+    return f"venue-new-order-{order_id}"
+
+
+async def announce_paid_order(order_id, db=None):
+    """Tell the venue about a paid order, once.
+
+    Safe to call from every paid path (sync charge, webhooks and their retries,
+    status refresh): an insert into the unique idempotency key claims the
+    announcement atomically, so concurrent callers send it only once. Never
+    raises: a failed announcement must not stop payment-status delivery.
+    """
+    from app.bars_and_restaurants.services.connection_manager import manager
+    if db is None:
+        from app.database import database as db
+    log = logging.getLogger(__name__)
+    try:
+        order = await db.fetch_one(Order.__table__.select().where(Order.id == order_id))
+        if not order or order["payment_status"] != "paid":
+            return False
+        try:
+            await db.execute(IdempotencyKey.__table__.insert().values(
+                key=_announcement_key(order_id), user_id=order["user_id"],
+                request_path=f"/internal/venue-new-order/{order_id}", response_status=200,
+                response_body={"bar_id": order["bar_id"]}, created_at=datetime.utcnow(),
+                # Kept: it is the durable record that this order was announced.
+                expires_at=datetime(9999, 12, 31),
+            ))
+        except Exception:
+            return False  # Already claimed by another caller.
+        event = await new_order_event(order, db)
+    except Exception:
+        log.warning("New order announcement failed for order %s", order_id)
+        return False
+    try:
+        await manager.notify_bar(event["bar_id"], event)
+    except Exception:
+        log.warning("New order announcement could not be delivered for order %s", order_id)
+    return True
+
+
+async def new_order_event(order, db):
+    """The venue's "new order" notice, from the order as it is stored now."""
     from app.bars_and_restaurants.models.cart_models import OrderItem
-    from app.database import database
     row = dict(order)
-    items_count = await database.fetch_val(
+    items_count = await db.fetch_val(
         select(func.coalesce(func.sum(OrderItem.quantity), 0)).where(OrderItem.order_id == row["id"])
     )
     return {
