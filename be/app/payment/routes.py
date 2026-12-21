@@ -16,6 +16,7 @@ from .order_payments import (
     charge_order,
     complete_order_refund,
     confirm_paid_order,
+    announce_paid_order,
     customer_for_payment,
     fail_order_refund,
     operation_key,
@@ -719,6 +720,8 @@ async def dpe_webhook(
         if db_order["payment_status"] == "paid":
             await transaction.rollback()
             transaction_committed = True
+            # Before rewards: a retry must still deliver a notice a failure skipped.
+            await announce_paid_order(order_id)
             await settle_order_rewards(database, db_order)
             # A synchronous card charge marks the order paid before this webhook
             # arrives; the webhook still owes the pending -> confirmed move.
@@ -770,6 +773,8 @@ async def dpe_webhook(
         transaction_committed = True
 
         if new_payment_status == "paid":
+            # Announced before rewards so a reward failure cannot lose the notice.
+            await announce_paid_order(order_id)
             await settle_order_rewards(database, db_order)
         elif new_payment_status == "failed":
             try:

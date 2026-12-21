@@ -347,6 +347,8 @@ async def get_live_orders(
             and_(
                 OrderModel.bar_id == bar_id,
                 OrderModel.status.in_(["pending", "confirmed", "preparing", "ready"]),
+                # Unpaid orders (Pix awaiting payment, declined cards) are not the venue's to prepare.
+                OrderModel.payment_status == "paid",
                 OrderModel.created_at > oldest_live,
             )
         )

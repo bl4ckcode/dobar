@@ -479,18 +479,9 @@ async def checkout(
                 }
                 await database.execute(OrderStatusHistoryModel.__table__.insert().values(**history_data))
                 
-                await manager.notify_bar(bar_id, {
-                    "type": "new_order",
-                    "order_id": order_id,
-                    "bar_id": bar_id,
-                    "status": "pending",
-                    "total_price": float(total),
-                    "items_count": len(cart_items),
-                    "timestamp": datetime.utcnow().isoformat(),
-                    "is_priority": current_user.is_pro(),
-                    "message": "🔔 New order received! Awaiting your confirmation"
-                })
-                
+                # The venue is told about the order only once it is paid
+                # (order_payments.publish_payment); an unpaid order is not theirs to prepare.
+
                 for cart_item in cart_items:
                     order_item_data = {
                         "order_id": order_id,

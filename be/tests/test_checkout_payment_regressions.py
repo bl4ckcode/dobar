@@ -84,11 +84,31 @@ async def test_unknown_outcome_retries_same_provider_key(payer, test_order_in_db
     with pytest.raises(APIError) as error:
         await charge_order(*args, key="same")
     assert error.value.status_code == 504
-    with pytest.raises(APIError) as conflict:
-        await charge_order(*args, key="different")
-    assert conflict.value.status_code == 409
     await charge_order(*args, key="same")
     assert dpe.charge.call_args_list[0].kwargs["idempotency_key"] == dpe.charge.call_args_list[1].kwargs["idempotency_key"]
+
+
+async def test_unresolved_attempt_resumes_under_a_new_client_key(payer, test_order_in_db, dpe):
+    """An app that lost its key after a provider 5xx resumes the same attempt, not a 409."""
+    result = dpe.charge.return_value
+    dpe.charge.side_effect = [{"status": "error", "http_status": 503, "error_code": "GATEWAY_UNAVAILABLE",
+                               "message": "Mercado Pago is temporarily unavailable"}, result]
+    args = (test_database, dpe, payer, test_order_in_db["id"], {"type": "pix"})
+    with pytest.raises(APIError) as error:
+        await charge_order(*args, key="lost")
+    assert error.value.status_code == 503
+    # A different method is a different payment: still refused while the first is unresolved.
+    with pytest.raises(APIError) as conflict:
+        await charge_order(test_database, dpe, payer, test_order_in_db["id"],
+                           {"type": "card", "token": "token_1"}, key="card")
+    assert conflict.value.status_code == 409
+    resumed = await charge_order(*args, key="new-key")
+    assert resumed["payment_id"] == "pay_opaque"
+    first, second = dpe.charge.call_args_list
+    assert first.kwargs["idempotency_key"] == second.kwargs["idempotency_key"]
+    attempts = await test_database.fetch_all(IdempotencyKey.__table__.select().where(
+        IdempotencyKey.request_path == f"/payments/v2/charge/{test_order_in_db['id']}"))
+    assert len(attempts) == 1
 
 
 async def test_saved_card_resolves_owned_durable_reference(payer, test_order_in_db, dpe):

@@ -213,9 +213,25 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             IdempotencyKey.key != key
         ))
         for attempt in attempts:
-            previous = attempt["response_body"].get("result", {})
-            if not attempt_failed(previous):
+            attempt_body = attempt["response_body"] or {}
+            previous = attempt_body.get("result", {})
+            if attempt_failed(previous):
+                continue
+            if cached or attempt_body.get("fingerprint") != fingerprint:
                 raise APIError.conflict("Resume the existing payment attempt before starting another")
+            # The same payment under a new client key (e.g. the app lost the key after
+            # a provider 5xx): resume the unresolved attempt with its own key, so the
+            # provider's idempotency still prevents a second charge.
+            key, cached = attempt["key"], attempt
+            client_key = attempt_body.get("client_key") or client_key
+            if previous and previous.get("http_status", 200) < 500 \
+                    and previous.get("error_code") not in venue_accounts.SELLER_ERRORS:
+                raise_payment_error(previous)
+                result = dict(previous)
+                if order["payment_status"] == "paid":
+                    result["status"] = "succeeded"
+                return result
+            break
         account = None
         if venue_accounts.mercadopago_purchases_enabled():
             # Checked before the attempt is recorded, so an unconnected venue
@@ -373,12 +389,76 @@ async def update_attempt_status(db, order_id, payment_id, provider_status):
 
 async def publish_payment(order, status):
     from app.bars_and_restaurants.services.connection_manager import manager
+    if status == "paid":
+        # Checkout no longer announces orders: the venue first hears of one here.
+        await announce_paid_order(order["id"])
     event = {"type": "payment_status_update", "order_id": order["id"], "bar_id": order["bar_id"], "payment_status": status}
     try:
         await manager.notify_bar(order["bar_id"], event)
         await manager.notify_order(order["id"], event)
     except Exception:
         logging.getLogger(__name__).warning("Payment notification failed for order %s", order["id"])
+
+
+def _announcement_key(order_id):
+    return f"venue-new-order-{order_id}"
+
+
+async def announce_paid_order(order_id, db=None):
+    """Tell the venue about a paid order, once.
+
+    Safe to call from every paid path (sync charge, webhooks and their retries,
+    status refresh): an insert into the unique idempotency key claims the
+    announcement atomically, so concurrent callers send it only once. Never
+    raises: a failed announcement must not stop payment-status delivery.
+    """
+    from app.bars_and_restaurants.services.connection_manager import manager
+    if db is None:
+        from app.database import database as db
+    log = logging.getLogger(__name__)
+    try:
+        order = await db.fetch_one(Order.__table__.select().where(Order.id == order_id))
+        if not order or order["payment_status"] != "paid":
+            return False
+        try:
+            await db.execute(IdempotencyKey.__table__.insert().values(
+                key=_announcement_key(order_id), user_id=order["user_id"],
+                request_path=f"/internal/venue-new-order/{order_id}", response_status=200,
+                response_body={"bar_id": order["bar_id"]}, created_at=datetime.utcnow(),
+                # Kept: it is the durable record that this order was announced.
+                expires_at=datetime(9999, 12, 31),
+            ))
+        except Exception:
+            return False  # Already claimed by another caller.
+        event = await new_order_event(order, db)
+    except Exception:
+        log.warning("New order announcement failed for order %s", order_id)
+        return False
+    try:
+        await manager.notify_bar(event["bar_id"], event)
+    except Exception:
+        log.warning("New order announcement could not be delivered for order %s", order_id)
+    return True
+
+
+async def new_order_event(order, db):
+    """The venue's "new order" notice, from the order as it is stored now."""
+    from app.bars_and_restaurants.models.cart_models import OrderItem
+    row = dict(order)
+    items_count = await db.fetch_val(
+        select(func.coalesce(func.sum(OrderItem.quantity), 0)).where(OrderItem.order_id == row["id"])
+    )
+    return {
+        "type": "new_order",
+        "order_id": row["id"],
+        "bar_id": row["bar_id"],
+        "status": row.get("status") or "pending",
+        "total_price": float(row.get("total_price") or 0),
+        "items_count": int(items_count or 0),
+        "timestamp": datetime.utcnow().isoformat(),
+        "is_priority": bool(row.get("is_priority")),
+        "message": "🔔 New order received! Awaiting your confirmation",
+    }
 
 
 async def refundable_order(db, user_id, payment_id):

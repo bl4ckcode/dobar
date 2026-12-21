@@ -384,20 +384,20 @@ async def get_bar_orders(
         orders_query = """
             SELECT id, status, total_price, created_at, estimated_ready_time 
             FROM orders 
-            WHERE bar_id = :bar_id AND status = :status
+            WHERE bar_id = :bar_id AND status = :status AND payment_status = 'paid'
             ORDER BY created_at DESC NULLS LAST LIMIT :lim OFFSET :offs
         """
-        count_query = "SELECT COUNT(*) FROM orders WHERE bar_id = :bar_id AND status = :status"
+        count_query = "SELECT COUNT(*) FROM orders WHERE bar_id = :bar_id AND status = :status AND payment_status = 'paid'"
         query_params = {"bar_id": bar_id, "status": status, "lim": limit, "offs": offset}
         count_params = {"bar_id": bar_id, "status": status}
     else:
         orders_query = """
             SELECT id, status, total_price, created_at, estimated_ready_time 
             FROM orders 
-            WHERE bar_id = :bar_id
+            WHERE bar_id = :bar_id AND payment_status = 'paid'
             ORDER BY created_at DESC NULLS LAST LIMIT :lim OFFSET :offs
         """
-        count_query = "SELECT COUNT(*) FROM orders WHERE bar_id = :bar_id"
+        count_query = "SELECT COUNT(*) FROM orders WHERE bar_id = :bar_id AND payment_status = 'paid'"
         query_params = {"bar_id": bar_id, "lim": limit, "offs": offset}
         count_params = {"bar_id": bar_id}
     
