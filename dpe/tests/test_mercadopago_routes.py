@@ -324,3 +324,32 @@ def test_webhook_backend_rejection_asks_for_retry(client, gateway, provider, bac
     )
     response = notify(client, charge["gateway_id"], signed_headers(charge["gateway_id"]))
     assert response.status_code == 503
+
+
+def test_payer_swaps_mercadopago_test_buyer_email():
+    # A @testuser.com payer is refused with 2034; any other address is accepted.
+    payer = MercadoPagoGateway._payer(
+        {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
+         "document": "12345678909"}
+    )
+    assert payer["email"] == "test.user.1685351084628373342@example.com"
+    assert payer["identification"] == {"type": "CPF", "number": "12345678909"}
+    assert MercadoPagoGateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
+
+
+@pytest.mark.asyncio
+async def test_customer_lookup_covers_rewritten_and_original_email():
+    gateway = MercadoPagoGateway({})
+    searched = []
+
+    async def call(method, path, token, **kw):
+        if method == "GET":
+            searched.append(path.split("email=")[1])
+            found = [{"id": 7}] if "testuser.com" in path or "testuser" in path.replace("%40", "@") else []
+            return MagicMock(status_code=200, json=lambda: {"results": found}), None
+        raise AssertionError("must reuse the customer stored under the original email")
+
+    gateway._call = call
+    customer = {"email": "test_user_1@testuser.com"}
+    assert await gateway._find_or_create_customer("t", customer, "k") == ("7", None)
+    assert len(searched) == 2  # rewritten address first, then the original

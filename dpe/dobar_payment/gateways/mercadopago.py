@@ -364,11 +364,24 @@ class MercadoPagoGateway(PaymentGateway):
         return int(fee)
 
     @staticmethod
+    def _payer_email(customer: Dict[str, Any]) -> str:
+        email = str(customer.get("email") or "")
+        local, _, domain = email.rpartition("@")
+        if domain.lower() == "testuser.com":
+            # Mercado Pago's own test buyers have @testuser.com addresses, and a
+            # payment naming one is refused with 2034 "Invalid users involved" even
+            # when the card and seller are fine (sandbox homologation, Dec 2026).
+            # No real customer has such an address, so production is unaffected.
+            return f"{local.replace('_', '.')}@example.com"
+        return email
+
+    @staticmethod
     def _payer(customer: Dict[str, Any]) -> Dict[str, Any]:
         document = "".join(ch for ch in str(customer.get("document") or "") if ch.isdigit())
         name = (customer.get("name") or "").strip()
         first, _, last = name.partition(" ")
-        payer: Dict[str, Any] = {"email": customer.get("email")}
+        email = MercadoPagoGateway._payer_email(customer)
+        payer: Dict[str, Any] = {"email": email}
         if first:
             payer["first_name"] = first
         if last:
@@ -552,16 +565,19 @@ class MercadoPagoGateway(PaymentGateway):
         self, token: str, customer: Dict[str, Any], idempotency_key: str
     ):
         """Return (customer_id, None) or (None, error dict)."""
-        response, error = await self._call(
-            "GET", f"/v1/customers/search?{urlencode({'email': customer['email']})}", token
-        )
-        if error:
-            return None, error
-        if response.status_code >= 400:
-            return None, self._provider_error(response)
-        for found in response.json().get("results") or []:
-            if found.get("id"):
-                return str(found["id"]), None
+        # Look under the email customers are created with, then the original one so
+        # customers stored before the sandbox rewrite are still found.
+        for email in dict.fromkeys([self._payer_email(customer), customer["email"]]):
+            response, error = await self._call(
+                "GET", f"/v1/customers/search?{urlencode({'email': email})}", token
+            )
+            if error:
+                return None, error
+            if response.status_code >= 400:
+                return None, self._provider_error(response)
+            for found in response.json().get("results") or []:
+                if found.get("id"):
+                    return str(found["id"]), None
         payer = self._payer(customer)
         body = {k: v for k, v in payer.items() if k in ("email", "first_name", "last_name")}
         if payer.get("identification"):
