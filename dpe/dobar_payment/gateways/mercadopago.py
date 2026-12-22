@@ -368,7 +368,15 @@ class MercadoPagoGateway(PaymentGateway):
         document = "".join(ch for ch in str(customer.get("document") or "") if ch.isdigit())
         name = (customer.get("name") or "").strip()
         first, _, last = name.partition(" ")
-        payer: Dict[str, Any] = {"email": customer.get("email")}
+        email = str(customer.get("email") or "")
+        local, _, domain = email.rpartition("@")
+        if domain.lower() == "testuser.com":
+            # Mercado Pago's own test buyers have @testuser.com addresses, and a
+            # payment naming one is refused with 2034 "Invalid users involved" even
+            # when the card and seller are fine (sandbox homologation, Dec 2026).
+            # No real customer has such an address, so production is unaffected.
+            email = f"{local.replace('_', '.')}@example.com"
+        payer: Dict[str, Any] = {"email": email}
         if first:
             payer["first_name"] = first
         if last:

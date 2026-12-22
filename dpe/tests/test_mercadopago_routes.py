@@ -324,3 +324,14 @@ def test_webhook_backend_rejection_asks_for_retry(client, gateway, provider, bac
     )
     response = notify(client, charge["gateway_id"], signed_headers(charge["gateway_id"]))
     assert response.status_code == 503
+
+
+def test_payer_swaps_mercadopago_test_buyer_email():
+    # A @testuser.com payer is refused with 2034; any other address is accepted.
+    payer = MercadoPagoGateway._payer(
+        {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
+         "document": "12345678909"}
+    )
+    assert payer["email"] == "test.user.1685351084628373342@example.com"
+    assert payer["identification"] == {"type": "CPF", "number": "12345678909"}
+    assert MercadoPagoGateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
