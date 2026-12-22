@@ -31,8 +31,8 @@ Usage (from dpe/):
       python scripts/mercadopago_smoke.py [--only whoami,matrix,pix] [--amount 24.73]
   python scripts/mercadopago_smoke.py --offline     # canned answers, no keys, no network
 
-Safety: refuses any seller that Mercado Pago does not report as a test user (or a
-TEST- token), so it can never charge a real card. Keys and card tokens are never
+Safety: refuses any token that is not a TEST- sandbox token. An OAuth token of a test
+seller (APP_USR-) is accepted only with --allow-oauth-test-token. Keys and card tokens are never
 printed; payer data is the fake buyer below.
 """
 
@@ -183,8 +183,11 @@ class Smoke:
         ok = result.get("status") != "error" and mp.get("status") in ("approved", "pending")
         causes = "; ".join(f"{c.get('code')}: {c.get('description')}"
                            for c in mp.get("cause") or [] if isinstance(c, dict))
-        detail = (f"HTTP {status} status={mp.get('status')} detail={mp.get('status_detail')}"
-                  if not causes else f"HTTP {status} {mp.get('message')} | causes: {causes}")
+        detail = f"HTTP {status} status={mp.get('status')} detail={mp.get('status_detail')}"
+        if mp.get("message") or mp.get("error"):
+            detail += f" | {mp.get('error') or '-'}: {mp.get('message') or '-'}"
+        if causes:
+            detail += f" | causes: {causes}"
         self.results.append((name, ok, detail))
         sent_fee = "yes" if fee and self.fee_bps else "no"
         print(f"\n[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
@@ -226,10 +229,20 @@ async def run(args: argparse.Namespace) -> int:
     smoke = Smoke(transport, token, public_key, fee_bps,
                   os.getenv("MP_PAYER_EMAIL") or APP_EMAIL, args.amount)
     me = await smoke.whoami()
-    if not args.offline and "test_user" not in (me.get("tags") or []) \
-            and not token.startswith("TEST-"):
-        sys.exit("Refusing to charge: Mercado Pago does not report this seller as a test user.")
+    if not args.offline and not token.startswith("TEST-"):
+        # A test seller can still authorize a *production* marketplace app and get a
+        # production token (see MP_OAUTH_TEST_TOKEN), so the seller's test_user tag
+        # alone does not prove the payment stays in the sandbox.
+        is_test_user = "test_user" in (me.get("tags") or [])
+        if not (is_test_user and args.allow_oauth_test_token):
+            sys.exit(
+                "Refusing to charge: the token is not a TEST- sandbox token. An OAuth token "
+                "of a test seller is accepted only with --allow-oauth-test-token, and only if "
+                "it came from an exchange made with test_token=true (MP_OAUTH_TEST_TOKEN)."
+            )
     print(f"application fee: {fee_bps} bps of R$ {args.amount:.2f}")
+    if not ({"matrix", "pix"} & args.only):
+        print("\nSeller identified; no payment checks selected.")
     if "matrix" in args.only:
         await smoke.matrix()
     if "pix" in args.only:
@@ -238,7 +251,7 @@ async def run(args: argparse.Namespace) -> int:
     print("\nSummary")
     for name, ok, detail in smoke.results:
         print(f"  {'PASS' if ok else 'FAIL'}  {name:12} {detail}")
-    return 0 if smoke.results and all(ok for _, ok, _ in smoke.results) else 1
+    return 0 if all(ok for _, ok, _ in smoke.results) else 1
 
 
 def main() -> int:
@@ -247,6 +260,8 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true", help="canned answers, no keys")
     parser.add_argument("--only", default="whoami,matrix,pix",
                         help="comma list of: whoami,matrix,pix (whoami always runs)")
+    parser.add_argument("--allow-oauth-test-token", action="store_true",
+                        help="accept a non-TEST- token of a test_user seller (OAuth test_token=true)")
     parser.add_argument("--amount", type=float, default=24.73, help="reais, default 24.73")
     args = parser.parse_args()
     args.only = set(args.only.split(","))
