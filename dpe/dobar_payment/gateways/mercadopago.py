@@ -147,6 +147,12 @@ class MercadoPagoGateway(PaymentGateway):
         self._webhook_secret = config.get("MP_WEBHOOK_SECRET") or ""
         self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
         self._timeout = float(config.get("MP_TIMEOUT_SECONDS") or 20)
+        # Only for a seller that is NOT a Mercado Pago test user (a production seller
+        # exercised with test buyers): that mix is refused with 2034 unless the payer
+        # looks like a normal customer. With a test seller, keep the real test email.
+        self._rewrite_test_buyer_email = str(
+            config.get("MP_REWRITE_TEST_BUYER_EMAIL") or ""
+        ).strip().lower() in ("1", "true", "yes")
         # Sandbox only: a test seller authorizing a production marketplace app needs
         # test_token=true on the code exchange, or its token is a production one.
         self._oauth_test_token = str(config.get("MP_OAUTH_TEST_TOKEN") or "").strip().lower() in (
@@ -363,24 +369,19 @@ class MercadoPagoGateway(PaymentGateway):
             )
         return int(fee)
 
-    @staticmethod
-    def _payer_email(customer: Dict[str, Any]) -> str:
+    def _payer_email(self, customer: Dict[str, Any]) -> str:
         email = str(customer.get("email") or "")
         local, _, domain = email.rpartition("@")
-        if domain.lower() == "testuser.com":
-            # Mercado Pago's own test buyers have @testuser.com addresses, and a
-            # payment naming one is refused with 2034 "Invalid users involved" even
-            # when the card and seller are fine (sandbox homologation, Dec 2026).
-            # No real customer has such an address, so production is unaffected.
+        if self._rewrite_test_buyer_email and domain.lower() == "testuser.com":
+            # See MP_REWRITE_TEST_BUYER_EMAIL: only valid for a non-test seller.
             return f"{local.replace('_', '.')}@example.com"
         return email
 
-    @staticmethod
-    def _payer(customer: Dict[str, Any]) -> Dict[str, Any]:
+    def _payer(self, customer: Dict[str, Any]) -> Dict[str, Any]:
         document = "".join(ch for ch in str(customer.get("document") or "") if ch.isdigit())
         name = (customer.get("name") or "").strip()
         first, _, last = name.partition(" ")
-        email = MercadoPagoGateway._payer_email(customer)
+        email = self._payer_email(customer)
         payer: Dict[str, Any] = {"email": email}
         if first:
             payer["first_name"] = first

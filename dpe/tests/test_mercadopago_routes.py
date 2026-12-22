@@ -326,20 +326,27 @@ def test_webhook_backend_rejection_asks_for_retry(client, gateway, provider, bac
     assert response.status_code == 503
 
 
-def test_payer_swaps_mercadopago_test_buyer_email():
-    # A @testuser.com payer is refused with 2034; any other address is accepted.
-    payer = MercadoPagoGateway._payer(
+def test_payer_keeps_test_buyer_email_by_default():
+    # A test seller needs the real test buyer; rewriting it makes the pair mismatch (2034).
+    payer = MercadoPagoGateway({})._payer({"email": "test_user_1@testuser.com"})
+    assert payer["email"] == "test_user_1@testuser.com"
+
+
+def test_payer_swaps_mercadopago_test_buyer_email_when_enabled():
+    # A non-test seller refuses a @testuser.com payer with 2034; any other address works.
+    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": "true"})
+    payer = gateway._payer(
         {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
          "document": "12345678909"}
     )
     assert payer["email"] == "test.user.1685351084628373342@example.com"
     assert payer["identification"] == {"type": "CPF", "number": "12345678909"}
-    assert MercadoPagoGateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
+    assert gateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
 
 
 @pytest.mark.asyncio
 async def test_customer_lookup_covers_rewritten_and_original_email():
-    gateway = MercadoPagoGateway({})
+    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": "true"})
     searched = []
 
     async def call(method, path, token, **kw):
