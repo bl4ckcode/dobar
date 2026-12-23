@@ -119,6 +119,7 @@ class GatewayRegistry:
                 "MP_NOTIFICATION_URL",
                 "MP_APPLICATION_FEE_BPS",
                 "MP_OAUTH_TEST_TOKEN",
+                "MP_REWRITE_TEST_BUYER_EMAIL",
             )
         }
 

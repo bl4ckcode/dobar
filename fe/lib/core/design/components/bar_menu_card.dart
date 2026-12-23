@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../tokens/colors.dart';
 
@@ -6,8 +8,10 @@ class BarMenuCard extends StatefulWidget {
   final String? description;
   final double price;
   final int quantity;
-  final VoidCallback? onAdd;
-  final VoidCallback? onRemove;
+
+  /// The tapped button shows a spinner until the returned future completes.
+  final FutureOr<void> Function()? onAdd;
+  final FutureOr<void> Function()? onRemove;
 
   const BarMenuCard({
     super.key,
@@ -28,6 +32,16 @@ class _BarMenuCardState extends State<BarMenuCard>
   late AnimationController _controller;
   late Animation<double> _scaleAnimation;
 
+  /// Long enough for the spinner to read as feedback on instant updates.
+  static const _minSpin = Duration(milliseconds: 450);
+
+  late final _add = _ButtonActivity(_refresh);
+  late final _remove = _ButtonActivity(_refresh);
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -43,17 +57,26 @@ class _BarMenuCardState extends State<BarMenuCard>
 
   @override
   void dispose() {
+    _add.dispose();
+    _remove.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   void _handleAdd() {
-    _controller.forward().then((_) => _controller.reverse());
-    widget.onAdd?.call();
+    if (widget.onAdd == null || _add.running) return;
+    _controller.forward().then((_) {
+      if (mounted) _controller.reverse();
+    });
+    _add.run(widget.onAdd!, _minSpin);
   }
 
   void _handleRemove() {
-    widget.onRemove?.call();
+    // At zero the stepper only stays to finish its spinner.
+    if (widget.onRemove == null || _remove.running || widget.quantity == 0) {
+      return;
+    }
+    _remove.run(widget.onRemove!, _minSpin);
   }
 
   @override
@@ -121,13 +144,14 @@ class _BarMenuCardState extends State<BarMenuCard>
                 ),
               ),
               const SizedBox(width: 12),
-              if (widget.quantity > 0)
+              if (widget.quantity > 0 || _remove.spinning)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _buildActionButton(
                       icon: Icons.remove,
                       onTap: _handleRemove,
+                      loading: _remove.spinning,
                       filled: false,
                       isDark: isDark,
                     ),
@@ -150,6 +174,7 @@ class _BarMenuCardState extends State<BarMenuCard>
                     _buildActionButton(
                       icon: Icons.add,
                       onTap: _handleAdd,
+                      loading: _add.spinning,
                       filled: true,
                       isDark: isDark,
                     ),
@@ -159,6 +184,7 @@ class _BarMenuCardState extends State<BarMenuCard>
                 _buildActionButton(
                   icon: Icons.add,
                   onTap: _handleAdd,
+                  loading: _add.spinning,
                   filled: false,
                   isDark: isDark,
                 ),
@@ -172,9 +198,11 @@ class _BarMenuCardState extends State<BarMenuCard>
   Widget _buildActionButton({
     required IconData icon,
     required VoidCallback? onTap,
+    required bool loading,
     required bool filled,
     required bool isDark,
   }) {
+    final foreground = filled ? barzDark : (isDark ? Colors.white : barzDark);
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -190,12 +218,63 @@ class _BarMenuCardState extends State<BarMenuCard>
           ),
           borderRadius: BorderRadius.circular(4),
         ),
-        child: Icon(
-          icon,
-          size: 16,
-          color: filled ? barzDark : (isDark ? Colors.white : barzDark),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(scale: animation, child: child),
+          ),
+          child: loading
+              ? SizedBox.square(
+                  key: const ValueKey('loading'),
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: foreground,
+                  ),
+                )
+              : Icon(
+                  icon,
+                  key: const ValueKey('icon'),
+                  size: 16,
+                  color: foreground,
+                ),
         ),
       ),
     );
   }
+}
+
+/// Tracks one button: [running] while its action is pending (taps ignored),
+/// [spinning] until the minimum spinner time has passed too. Taps during that
+/// tail still count, so quick repeated taps are never lost.
+class _ButtonActivity {
+  _ButtonActivity(this._onChange);
+
+  final VoidCallback _onChange;
+  Timer? _tail;
+  bool running = false;
+  bool _tailActive = false;
+
+  bool get spinning => running || _tailActive;
+
+  Future<void> run(FutureOr<void> Function() action, Duration minSpin) async {
+    _tail?.cancel();
+    _tailActive = true;
+    _tail = Timer(minSpin, () {
+      _tailActive = false;
+      _onChange();
+    });
+    running = true;
+    _onChange();
+    try {
+      final pending = action();
+      if (pending is Future<void>) await pending;
+    } finally {
+      running = false;
+      _onChange();
+    }
+  }
+
+  void dispose() => _tail?.cancel();
 }

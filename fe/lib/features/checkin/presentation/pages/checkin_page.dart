@@ -85,6 +85,7 @@ class _CheckinPageContent extends StatelessWidget {
     return Scaffold(
       backgroundColor: colors.background,
       appBar: AppBar(
+        centerTitle: false,
         title: Text(
           l10n.checkin_title,
           style: GoogleFonts.spaceGrotesk(

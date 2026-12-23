@@ -9,7 +9,8 @@ Steps:
   whoami    GET /users/me with the seller token: who is charging, and is it a test user
   matrix    one card payment per variant below, each with a fresh card token,
             to isolate error 2034 ("Invalid users involved"):
-              app        what the app sends today (payer email, application fee)
+              app        what the app sends (payer email, application fee). The gateway
+                         rewrites @testuser.com payers for TEST- tokens, as production does
               no-fee     without application_fee (fee goes to the marketplace owner)
               email      payer email replaced with a non-@testuser.com address
               bare       both changes
@@ -24,6 +25,7 @@ Credentials (env, never printed):
   MP_PUBLIC_KEY            the seller's public key, used to tokenize the test card
                            (the app uses the one GET /bars/{id}/payment-config returns).
   MP_APPLICATION_FEE_BPS   fee as production computes it (default 0: no fee at all).
+  MP_REWRITE_TEST_BUYER_EMAIL  same override as production (true/false; unset = automatic).
   MP_PAYER_EMAIL           payer email the app sends (default: a test-buyer address).
 
 Usage (from dpe/):
@@ -122,7 +124,8 @@ class Smoke:
         key = Fernet.generate_key().decode()  # throwaway: only seals the token for this run
         self.gateway = MercadoPagoGateway(
             {"MP_CLIENT_ID": "smoke", "MP_CLIENT_SECRET": "smoke", "MP_REDIRECT_URI": "https://x",
-             "MP_CREDENTIAL_KEYS": key, "MP_APPLICATION_FEE_BPS": str(fee_bps)},
+             "MP_CREDENTIAL_KEYS": key, "MP_APPLICATION_FEE_BPS": str(fee_bps),
+             "MP_REWRITE_TEST_BUYER_EMAIL": os.getenv("MP_REWRITE_TEST_BUYER_EMAIL")},
             transport=self.recorder,
         )
         self.credential = self.gateway.seal_credential({"access_token": seller_token})

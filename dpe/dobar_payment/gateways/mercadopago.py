@@ -147,12 +147,12 @@ class MercadoPagoGateway(PaymentGateway):
         self._webhook_secret = config.get("MP_WEBHOOK_SECRET") or ""
         self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
         self._timeout = float(config.get("MP_TIMEOUT_SECONDS") or 20)
-        # Only for a seller that is NOT a Mercado Pago test user (a production seller
-        # exercised with test buyers): that mix is refused with 2034 unless the payer
-        # looks like a normal customer. With a test seller, keep the real test email.
-        self._rewrite_test_buyer_email = str(
-            config.get("MP_REWRITE_TEST_BUYER_EMAIL") or ""
-        ).strip().lower() in ("1", "true", "yes")
+        # Overrides _payer_email's choice for @testuser.com payers: true always
+        # rewrites, false never does, unset decides from the seller's token.
+        rewrite = str(config.get("MP_REWRITE_TEST_BUYER_EMAIL") or "").strip().lower()
+        self._rewrite_test_buyer_email: Optional[bool] = (
+            rewrite in ("1", "true", "yes") if rewrite else None
+        )
         # Sandbox only: a test seller authorizing a production marketplace app needs
         # test_token=true on the code exchange, or its token is a production one.
         self._oauth_test_token = str(config.get("MP_OAUTH_TEST_TOKEN") or "").strip().lower() in (
@@ -369,19 +369,28 @@ class MercadoPagoGateway(PaymentGateway):
             )
         return int(fee)
 
-    def _payer_email(self, customer: Dict[str, Any]) -> str:
+    def _payer_email(self, customer: Dict[str, Any], seller_token: str) -> str:
+        """The payer email Mercado Pago accepts for this seller token.
+
+        With a sandbox (TEST-) token the Payments API refuses its own test buyers'
+        @testuser.com addresses with 2034 "Invalid users involved", and accepts any
+        other address. Other tokens keep the address: there both sides must be real
+        test users. Real customers never have such an address.
+        """
         email = str(customer.get("email") or "")
         local, _, domain = email.rpartition("@")
-        if self._rewrite_test_buyer_email and domain.lower() == "testuser.com":
-            # See MP_REWRITE_TEST_BUYER_EMAIL: only valid for a non-test seller.
-            return f"{local.replace('_', '.')}@example.com"
-        return email
+        if domain.lower() != "testuser.com":
+            return email
+        rewrite = self._rewrite_test_buyer_email
+        if rewrite is None:
+            rewrite = seller_token.startswith("TEST-")
+        return f"{local.replace('_', '.')}@example.com" if rewrite else email
 
-    def _payer(self, customer: Dict[str, Any]) -> Dict[str, Any]:
+    def _payer(self, customer: Dict[str, Any], seller_token: str) -> Dict[str, Any]:
         document = "".join(ch for ch in str(customer.get("document") or "") if ch.isdigit())
         name = (customer.get("name") or "").strip()
         first, _, last = name.partition(" ")
-        email = self._payer_email(customer)
+        email = self._payer_email(customer, seller_token)
         payer: Dict[str, Any] = {"email": email}
         if first:
             payer["first_name"] = first
@@ -501,7 +510,7 @@ class MercadoPagoGateway(PaymentGateway):
             "transaction_amount": _cents_to_reais(amount_cents),
             "description": (kwargs.get("description") or "Dobar")[:255],
             "external_reference": order_code,
-            "payer": self._payer(customer),
+            "payer": self._payer(customer, token),
             "metadata": metadata,
         }
         if self._notification_url:
@@ -543,6 +552,13 @@ class MercadoPagoGateway(PaymentGateway):
             _logger.error("Mercado Pago charge transport failed (%s)", type(exc).__name__)
             return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
         if response.status_code >= 400:
+            # Which kinds of accounts were paired explains 2034; no token or email is logged.
+            payer_email = str(body["payer"].get("email") or "").lower()
+            _logger.warning(
+                "Mercado Pago charge refused: seller_token=%s payer=%s",
+                "TEST" if token.startswith("TEST-") else "APP_USR",
+                "test_buyer" if payer_email.endswith("@testuser.com") else "other",
+            )
             return self._provider_error(response)
         result = self._normalize_payment(response.json(), method)
         result["application_fee_cents"] = fee_cents
@@ -568,7 +584,7 @@ class MercadoPagoGateway(PaymentGateway):
         """Return (customer_id, None) or (None, error dict)."""
         # Look under the email customers are created with, then the original one so
         # customers stored before the sandbox rewrite are still found.
-        for email in dict.fromkeys([self._payer_email(customer), customer["email"]]):
+        for email in dict.fromkeys([self._payer_email(customer, token), customer["email"]]):
             response, error = await self._call(
                 "GET", f"/v1/customers/search?{urlencode({'email': email})}", token
             )
@@ -579,7 +595,7 @@ class MercadoPagoGateway(PaymentGateway):
             for found in response.json().get("results") or []:
                 if found.get("id"):
                     return str(found["id"]), None
-        payer = self._payer(customer)
+        payer = self._payer(customer, token)
         body = {k: v for k, v in payer.items() if k in ("email", "first_name", "last_name")}
         if payer.get("identification"):
             body["identification"] = payer["identification"]

@@ -57,7 +57,7 @@ Customers pay for drinks and food in the app; the money lands in the venue's own
 - **Charges.** BE → DPE keeps integer `amount_cents` and idempotency keys; DPE converts to reais once. New request field: `seller_credential` (required for `mercadopago`). New result fields: `seller_user_id`, `pix_qr_code_base64`, `application_fee_cents`, `status_detail`. Existing Pix fields (`pix_copia_e_cola`, `pix_qr_code`, `pix_expires_at`) keep their meaning.
 - **Webhooks.** Mercado Pago sends `x-signature` (`ts`, `v1`) and `x-request-id`. DPE verifies the HMAC with `MP_WEBHOOK_SECRET` and rejects stale timestamps. The body is only a hint: DPE fetches the seller's sealed credential from BE (`GET /payments/internal/mercadopago/sellers/{user_id}/credential`, service auth), re-reads the payment and forwards final states to the existing `/payments/webhook`.
 - **Error codes added:** `SELLER_NOT_CONNECTED` (no or unreadable credential), `SELLER_UNAUTHORIZED` (token revoked or expired).
-- New BE environment: `MERCADOPAGO_PURCHASES_ENABLED`, `MP_CONNECT_RETURN_URL`. New DPE environment: `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_REDIRECT_URI`, `MP_CREDENTIAL_KEYS`, `MP_WEBHOOK_SECRET`, `MP_NOTIFICATION_URL`, `MP_APPLICATION_FEE_BPS`.
+- New BE environment: `MERCADOPAGO_PURCHASES_ENABLED`, `MP_CONNECT_RETURN_URL`. New DPE environment: `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_REDIRECT_URI`, `MP_CREDENTIAL_KEYS`, `MP_WEBHOOK_SECRET`, `MP_NOTIFICATION_URL`, `MP_APPLICATION_FEE_BPS`; sandbox only: `MP_OAUTH_TEST_TOKEN`, `MP_REWRITE_TEST_BUYER_EMAIL` (override; unset rewrites `@testuser.com` payers only for `TEST-` seller tokens).
 
 ## Acceptance criteria
 

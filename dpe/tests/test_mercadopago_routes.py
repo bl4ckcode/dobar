@@ -326,22 +326,35 @@ def test_webhook_backend_rejection_asks_for_retry(client, gateway, provider, bac
     assert response.status_code == 503
 
 
-def test_payer_keeps_test_buyer_email_by_default():
-    # A test seller needs the real test buyer; rewriting it makes the pair mismatch (2034).
-    payer = MercadoPagoGateway({})._payer({"email": "test_user_1@testuser.com"})
-    assert payer["email"] == "test_user_1@testuser.com"
+TEST_BUYER = {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
+              "document": "12345678909"}
+REWRITTEN = "test.user.1685351084628373342@example.com"
 
 
-def test_payer_swaps_mercadopago_test_buyer_email_when_enabled():
-    # A non-test seller refuses a @testuser.com payer with 2034; any other address works.
-    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": "true"})
-    payer = gateway._payer(
-        {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
-         "document": "12345678909"}
-    )
-    assert payer["email"] == "test.user.1685351084628373342@example.com"
+@pytest.mark.parametrize("override,token,expected", [
+    (None, "TEST-seller", REWRITTEN),  # the smoke matrix: 2034 with the original address
+    (None, "APP_USR-seller", TEST_BUYER["email"]),
+    ("true", "APP_USR-seller", REWRITTEN),
+    ("false", "TEST-seller", TEST_BUYER["email"]),
+])
+def test_payer_email_for_mercadopago_test_buyers(override, token, expected):
+    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": override})
+    payer = gateway._payer(TEST_BUYER, token)
+    assert payer["email"] == expected
     assert payer["identification"] == {"type": "CPF", "number": "12345678909"}
-    assert gateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
+    assert gateway._payer({"email": "ana@gmail.com"}, token)["email"] == "ana@gmail.com"
+
+
+def test_rewrite_override_reaches_the_gateway_from_the_environment(monkeypatch):
+    from dobar_payment.api import app as api_app
+    from dobar_payment.factory import GatewayRegistry
+
+    for key, value in {"MP_CLIENT_ID": "a", "MP_CLIENT_SECRET": "b", "MP_CREDENTIAL_KEYS": KEY,
+                       "MP_REDIRECT_URI": "https://x", "MP_REWRITE_TEST_BUYER_EMAIL": "true"}.items():
+        monkeypatch.setenv(key, value)
+    loaded = api_app._load_gateways_from_env()["mercadopago"]
+    assert loaded._rewrite_test_buyer_email is True
+    assert GatewayRegistry()._configs["mercadopago"]["MP_REWRITE_TEST_BUYER_EMAIL"] == "true"
 
 
 @pytest.mark.asyncio
