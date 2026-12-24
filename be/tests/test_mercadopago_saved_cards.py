@@ -306,3 +306,147 @@ async def test_failed_cleanup_is_retried(client, auth_headers, dpe):
     assert len(await attempts()) == 1
     dpe.delete_result = {"deleted": True}
     assert await card_saves.reconcile_card_saves(test_database, dpe) == 1
+
+
+async def switch_seller(bar_id, seller="555"):
+    await test_database.execute(VenuePaymentAccount.__table__.update().where(
+        VenuePaymentAccount.bar_id == bar_id).values(seller_user_id=seller, sealed_credential="sealed-2"))
+
+
+async def test_card_from_the_previous_seller_is_not_offered_or_charged(client, auth_headers, dpe, test_user_in_db):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    assert (await client.get("/me/cards", headers=auth_headers)).json()[0]["is_usable"] is True
+    await switch_seller(bar_id)
+    assert (await client.get("/me/cards", headers=auth_headers)).json()[0]["is_usable"] is False
+    order_id = await make_order(test_user_in_db["id"], bar_id)
+    with pytest.raises(APIError) as error:
+        await charge_order(test_database, dpe, test_user_in_db["id"], order_id,
+                           {"type": "card", "payment_method_id": card["id"], "token": "cvv-token"})
+    assert error.value.status_code == 422 and dpe.charges == []
+
+
+async def test_saving_after_a_seller_switch_starts_a_new_customer(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)
+    await switch_seller(bar_id)
+    dpe.save_result = {**dpe.save_result, "customer_id": "cust-2", "card_id": "card-2"}
+    saved = await client.post("/me/cards/mercadopago", json=body(bar_id, "tok-2"), headers=auth_headers)
+    assert saved.status_code == 201 and saved.json()["is_usable"] is True
+    assert dpe.saved[1]["customer_id"] is None and dpe.saved[1]["credential"] == "sealed-2"
+    usable = {c["provider_card_id"]: c["is_usable"] for c in
+              (await client.get("/me/cards", headers=auth_headers)).json()}
+    assert usable == {"card-1": False, "card-2": True}
+
+
+async def test_deleting_a_previous_sellers_card_skips_the_new_seller(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    await switch_seller(bar_id)
+    assert (await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)).status_code == 204
+    assert dpe.deleted == []
+
+
+async def test_completed_charge_is_replayed_after_a_seller_switch(client, auth_headers, dpe, test_user_in_db):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    order_id = await make_order(test_user_in_db["id"], bar_id)
+    method = {"type": "card", "payment_method_id": card["id"], "token": "cvv-token"}
+    first = await charge_order(test_database, dpe, test_user_in_db["id"], order_id, method, key="k1")
+    await switch_seller(bar_id)
+    again = await charge_order(test_database, dpe, test_user_in_db["id"], order_id, method, key="k1")
+    assert again["payment_id"] == first["payment_id"] and len(dpe.charges) == 1
+
+
+async def test_replay_still_checks_the_request(client, auth_headers, dpe, test_user_in_db):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    uid, order_id = test_user_in_db["id"], await make_order(test_user_in_db["id"], bar_id)
+    method = {"type": "card", "payment_method_id": card["id"], "token": "cvv-token"}
+    await charge_order(test_database, dpe, uid, order_id, method, key="k1")
+    await switch_seller(bar_id)
+    for _ in range(2):  # seller changed; then the card is gone as well
+        for wrong in ({"expected_amount": 1}, {"expected_bar_id": bar_id + 1}, {"currency": "USD"}):
+            with pytest.raises(APIError) as error:
+                await charge_order(test_database, dpe, uid, order_id, method, key="k1", **wrong)
+            assert error.value.status_code == 422
+        await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)
+
+
+async def test_lost_charge_blocks_the_seller_switch_and_stays_recoverable(
+        client, auth_headers, dpe, test_user_in_db, monkeypatch):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    uid, order_id = test_user_in_db["id"], await make_order(test_user_in_db["id"], bar_id)
+    method = {"type": "card", "payment_method_id": card["id"], "token": "cvv-token"}
+    assert await venue_accounts.has_pending_payments(test_database, bar_id) is False
+
+    async def lost(**kwargs):
+        raise httpx.ReadTimeout("lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dpe, "charge", lost)
+        with pytest.raises(APIError):
+            await charge_order(test_database, dpe, uid, order_id, method, key="k1")
+    assert await venue_accounts.has_pending_payments(test_database, bar_id) is True
+    assert await venue_accounts.has_pending_payments(test_database, await make_venue()) is False
+    # The same request recovers the payment, because the seller could not change meanwhile.
+    await charge_order(test_database, dpe, uid, order_id, method, key="k1")
+    assert len(dpe.charges) == 1
+
+
+async def test_rejected_charge_does_not_block_the_seller_switch(client, dpe, test_user_in_db, monkeypatch):
+    bar_id = await make_venue()
+    order_id = await make_order(test_user_in_db["id"], bar_id)
+
+    async def refused(**kwargs):
+        return {"status": "error", "http_status": 422, "error_code": "VALIDATION_ERROR"}
+
+    monkeypatch.setattr(dpe, "charge", refused)
+    with pytest.raises(APIError):
+        await charge_order(test_database, dpe, test_user_in_db["id"], order_id, {"type": "pix"}, key="k1")
+    assert await venue_accounts.has_pending_payments(test_database, bar_id) is False
+
+
+async def test_refresh_never_returns_another_sellers_credential(dpe):
+    bar_id = await make_venue()
+    account = await venue_accounts.get_account(test_database, bar_id)
+
+    class Switching:
+        result = {"status": "success", "seller_credential": "sealed-refreshed"}
+
+        async def mercadopago_refresh(self, credential):
+            await switch_seller(bar_id)
+            return self.result
+
+    assert await venue_accounts._refresh(test_database, Switching(), account) is None
+    await switch_seller(bar_id, seller="998877")  # and when the superseded refresh failed instead
+    failed = Switching()
+    failed.result = {"status": "error", "error_code": "SELLER_UNAUTHORIZED"}
+    assert await venue_accounts._refresh(test_database, failed, account) is None
+
+
+async def forget_seller(card_id):
+    await test_database.execute(PaymentCard.__table__.update().where(
+        PaymentCard.id == card_id).values(provider_seller_id=None))
+
+
+async def test_card_with_unknown_seller_is_repaired_by_saving_again(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    await forget_seller(card["id"])
+    assert (await client.get("/me/cards", headers=auth_headers)).json()[0]["is_usable"] is False
+    again = (await client.post("/me/cards/mercadopago", json=body(bar_id, "tok-2"), headers=auth_headers)).json()
+    assert again["id"] == card["id"] and again["is_usable"] is True
+    assert (await client.get("/me/cards", headers=auth_headers)).json()[0]["is_usable"] is True
+
+
+async def test_deleting_a_card_with_unknown_seller_still_asks_the_provider(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    card = (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).json()
+    await forget_seller(card["id"])
+    dpe.delete_result = {"status": "error", "error_code": "SERVER_UNAVAILABLE", "http_status": 503}
+    assert (await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)).status_code == 503
+    dpe.delete_result = {"deleted": True}
+    assert (await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)).status_code == 204
+    assert dpe.deleted[-1] == ("sealed-1", "cust-1", "card-1")

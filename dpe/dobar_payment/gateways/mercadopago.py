@@ -23,7 +23,6 @@ import hmac
 import json
 import re
 import logging
-import time
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Dict, Optional, Set
@@ -84,14 +83,15 @@ def verify_webhook_signature(
     x_signature: Optional[str],
     x_request_id: Optional[str],
     data_id: Optional[str],
-    max_age_seconds: Optional[int] = 300,
-    now: Optional[float] = None,
 ) -> bool:
     """Validate Mercado Pago's ``x-signature`` (``ts=...,v1=...``) header.
 
     The signed manifest is ``id:{data.id};request-id:{x-request-id};ts:{ts};`` where
     ``data.id`` comes from the notification URL's query string (lower-cased when
     alphanumeric) and absent parts are omitted.
+
+    The age of ``ts`` is not checked: Mercado Pago retries a notification for about a
+    day, and replaying one is harmless because it only makes us re-read the payment.
     """
     if not secret or not x_signature:
         return False
@@ -103,14 +103,6 @@ def verify_webhook_signature(
     ts, received = parts.get("ts"), parts.get("v1")
     if not ts or not received:
         return False
-    if max_age_seconds is not None:
-        try:
-            # Mercado Pago sends ts in milliseconds.
-            age = (now if now is not None else time.time()) - int(ts) / 1000
-        except ValueError:
-            return False
-        if abs(age) > max_age_seconds:
-            return False
     manifest = ""
     if data_id:
         manifest += f"id:{data_id.lower() if data_id.isalnum() else data_id};"
@@ -144,7 +136,7 @@ class MercadoPagoGateway(PaymentGateway):
         self._client_secret = config.get("MP_CLIENT_SECRET") or ""
         self._redirect_uri = config.get("MP_REDIRECT_URI") or ""
         self._notification_url = config.get("MP_NOTIFICATION_URL") or None
-        self._webhook_secret = config.get("MP_WEBHOOK_SECRET") or ""
+        self._webhook_secret = (config.get("MP_WEBHOOK_SECRET") or "").strip()
         self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
         self._timeout = float(config.get("MP_TIMEOUT_SECONDS") or 20)
         # Overrides _payer_email's choice for @testuser.com payers: true always
@@ -568,7 +560,13 @@ class MercadoPagoGateway(PaymentGateway):
                 payer_kind,
                 "yes" if fee_cents else "no",
             )
-            return self._provider_error(response)
+            error = self._provider_error(response)
+            if response.status_code == 404 and payer_kind == "saved_customer":
+                return self._error(
+                    "Saved card is no longer available; enter the card again",
+                    error_code="VALIDATION_ERROR",
+                )
+            return error
         result = self._normalize_payment(response.json(), method)
         result["application_fee_cents"] = fee_cents
         return result

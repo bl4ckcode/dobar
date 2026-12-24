@@ -50,14 +50,17 @@ async def customer_for_payment(db, user_id):
     return result
 
 
-async def resolve_payment_method(db, user_id, method, provider=None, bar_id=None):
+async def resolve_payment_method(db, user_id, method, provider=None, bar_id=None, check_seller=True):
     result = {"type": method["type"], "installments": method.get("installments", 1)}
     if result["type"] == "pix":
         return result
     if result["type"] != "card":
         raise APIError.validation_error("Unsupported payment method")
     if (provider or venue_accounts.purchase_provider()) == venue_accounts.PROVIDER:
-        return await _mercadopago_card(db, user_id, method, bar_id)
+        result, saved = await _mercadopago_card(db, user_id, method, bar_id)
+        if saved and check_seller:
+            require_current_seller(saved, await venue_accounts.get_account(db, saved["bar_id"]))
+        return result
     saved_id = method.get("payment_method_id")
     if saved_id:
         card = await db.fetch_one(PaymentCard.__table__.select().where(
@@ -77,8 +80,18 @@ async def resolve_payment_method(db, user_id, method, provider=None, bar_id=None
     return result
 
 
+def require_current_seller(saved, account):
+    """A saved card can only be charged by the seller whose account holds it."""
+    if account and account["seller_user_id"] != saved["provider_seller_id"]:
+        raise APIError.validation_error(
+            "This card was saved with the venue's previous payment account",
+            details={"payment_method_id": ["Enter the card details again"]})
+
+
 async def _mercadopago_card(db, user_id, method, bar_id):
-    """Mercado Pago card: token and method id come from app-side tokenization.
+    """Returns (method for DPE, saved card row or None).
+
+    Mercado Pago card: token and method id come from app-side tokenization.
 
     A saved card is paid with a fresh token the app builds from the card id plus
     the CVV; it only works at the venue whose account holds the card.
@@ -109,7 +122,7 @@ async def _mercadopago_card(db, user_id, method, bar_id):
             result["issuer_id"] = saved["issuer_id"]
     if method.get("issuer_id") and "issuer_id" not in result:
         result["issuer_id"] = str(method["issuer_id"])
-    return result
+    return result, saved
 
 
 def raise_payment_error(result):
@@ -153,6 +166,15 @@ async def owned_order(db, user_id, order_id, lock=False):
     return order
 
 
+def _check_request(order, bar_id, amount, currency, country):
+    if bar_id is not None and bar_id != order["bar_id"]:
+        raise APIError.validation_error("Order venue does not match")
+    if amount is not None and money(amount) != money(order["total_price"]):
+        raise APIError.validation_error("Order amount has changed")
+    if currency != "BRL" or country != "BR":
+        raise APIError.validation_error("Brazilian orders require BRL")
+
+
 async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_bar_id=None, expected_amount=None, currency="BRL", country="BR"):
     # Saved Mercado Pago cards are venue-bound, so the order's venue is needed first.
     path = f"/payments/v2/charge/{order_id}"
@@ -161,12 +183,17 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
     request_hash = hashlib.sha256(json.dumps(method, sort_keys=True, default=str).encode()).hexdigest()
     order_row = await owned_order(db, user_id, order_id)
     try:
-        method = await resolve_payment_method(db, user_id, method, bar_id=order_row["bar_id"])
+        saved_id = method.get("payment_method_id")
+        # The seller is checked below, only when a charge is really about to be sent:
+        # a recorded result stays readable after the venue changes accounts.
+        method = await resolve_payment_method(
+            db, user_id, method, bar_id=order_row["bar_id"], check_seller=False)
     except APIError as exc:
         if exc.status_code != 404 or not method.get("payment_method_id"):
             raise
         # The saved card was removed after a completed charge: replay the recorded
         # result for the identical request instead of reporting the card missing.
+        _check_request(order_row, expected_bar_id, expected_amount, currency, country)
         cached = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == key))
         body = (cached["response_body"] if cached else None) or {}
         previous = body.get("result") or {}
@@ -182,12 +209,7 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
     customer = await customer_for_payment(db, user_id)
     async with db.transaction():
         order = await owned_order(db, user_id, order_id, lock=True)
-        if expected_bar_id is not None and expected_bar_id != order["bar_id"]:
-            raise APIError.validation_error("Order venue does not match")
-        if expected_amount is not None and money(expected_amount) != money(order["total_price"]):
-            raise APIError.validation_error("Order amount has changed")
-        if currency != "BRL" or country != "BR":
-            raise APIError.validation_error("Brazilian orders require BRL")
+        _check_request(order, expected_bar_id, expected_amount, currency, country)
         fingerprint = hashlib.sha256(json.dumps({"method": method, "amount": str(money(order["total_price"]))}, sort_keys=True).encode()).hexdigest()
         cached = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == key))
         if cached:
@@ -241,6 +263,12 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             account = await venue_accounts.connected_account(db, order["bar_id"])
             if account is None:
                 raise venue_accounts.venue_payments_unavailable()
+            if saved_id:
+                saved = await db.fetch_one(PaymentCard.__table__.select().where(
+                    PaymentCard.id == saved_id, PaymentCard.user_id == user_id))
+                if not saved:
+                    raise APIError.not_found("Saved card")
+                require_current_seller(saved, account)
         if not cached:
             await db.execute(IdempotencyKey.__table__.insert().values(
                 key=key, user_id=user_id, request_path=path, response_status=202,

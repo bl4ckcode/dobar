@@ -849,9 +849,13 @@ async def add_card(
     return {**new_card, "is_default": bool(new_card["is_default"]), "is_usable": True}
 
 
-def _card_payload(card, bar_name=None):
+def _card_payload(card, bar_name=None, seller_id=None):
+    """``seller_id``: the Mercado Pago seller the card's venue is connected to now."""
     provider = card["provider"] or "pagarme"
-    usable = provider == venue_accounts.PROVIDER or (card["card_token"] or "").startswith("card_")
+    if provider == venue_accounts.PROVIDER:
+        usable = seller_id is not None and card["provider_seller_id"] == seller_id
+    else:
+        usable = (card["card_token"] or "").startswith("card_")
     return {**card, "is_default": bool(card["is_default"]), "is_usable": bool(usable),
             "provider": provider, "bar_name": bar_name}
 
@@ -877,10 +881,13 @@ async def add_mercadopago_card(
     credential = await venue_accounts.usable_credential(database, dpe, account) if account else None
     if not credential:
         raise venue_accounts.venue_payments_unavailable()
+    seller_id = account["seller_user_id"]
     customer = await customer_for_payment(database, current_user.id)
+    # Customers live in the seller's account: one from an earlier seller is unknown to this one.
     earlier = await database.fetch_one(PaymentCard.__table__.select().where(
         PaymentCard.user_id == current_user.id, PaymentCard.bar_id == card_in.bar_id,
         PaymentCard.provider == venue_accounts.PROVIDER,
+        PaymentCard.provider_seller_id == seller_id,
         PaymentCard.provider_customer_id.isnot(None)))
     key = hashlib.sha256(f"mpcard:{current_user.id}:{card_in.bar_id}:{card_in.card_token}".encode()).hexdigest()
     customer_id = earlier["provider_customer_id"] if earlier else None
@@ -910,13 +917,19 @@ async def add_mercadopago_card(
             if existing:
                 if existing["user_id"] != current_user.id:
                     raise APIError.conflict("Card already added")
+                # This seller just confirmed it holds the card: repair an unknown or older owner.
+                await database.execute(PaymentCard.__table__.update().where(
+                    PaymentCard.id == existing["id"]).values(
+                    provider_seller_id=seller_id, provider_customer_id=result["customer_id"],
+                    updated_at=now))
                 await card_saves.settle(database, attempt_id)
-                return _card_payload(existing)
+                return _card_payload(
+                    {**existing, "provider_seller_id": seller_id, "updated_at": now}, seller_id=seller_id)
             card_id = await database.execute(PaymentCard.__table__.insert().values(
                 user_id=current_user.id, card_token=reference, last_four=result["last_four"],
                 brand=result["brand"], exp_month=result.get("exp_month") or 1,
                 exp_year=result.get("exp_year") or now.year, is_default=0,
-                provider=venue_accounts.PROVIDER, bar_id=card_in.bar_id,
+                provider=venue_accounts.PROVIDER, bar_id=card_in.bar_id, provider_seller_id=seller_id,
                 provider_customer_id=result["customer_id"], provider_card_id=provider_card_id,
                 issuer_id=result.get("issuer_id"), consent_version=card_in.consent_version,
                 consented_at=now, created_at=now, updated_at=now))
@@ -924,7 +937,7 @@ async def add_mercadopago_card(
     except (sqlite3.IntegrityError, sqlalchemy.exc.IntegrityError, UniqueViolationError):
         raise APIError.conflict("Card already added") from None
     created = await database.fetch_one(PaymentCard.__table__.select().where(PaymentCard.id == card_id))
-    return _card_payload(created)
+    return _card_payload(created, seller_id=seller_id)
 
 
 @cards_router.get("", response_model=list[CardResponse])
@@ -938,11 +951,12 @@ async def list_cards(
 
     cards = await database.fetch_all(query)
     bar_ids = {card["bar_id"] for card in cards if card["bar_id"]}
-    names = {}
+    names, sellers = {}, {}
     if bar_ids:
+        sellers = await venue_accounts.sellers_by_bar(database, bar_ids)
         rows = await database.fetch_all(BarModel.__table__.select().where(BarModel.id.in_(bar_ids)))
         names = {row["id"]: row["name"] for row in rows}
-    return [_card_payload(card, names.get(card["bar_id"])) for card in cards]
+    return [_card_payload(card, names.get(card["bar_id"]), sellers.get(card["bar_id"])) for card in cards]
 
 
 @cards_router.delete("/{card_id}", status_code=204)
@@ -962,6 +976,10 @@ async def delete_card(
     if existing["provider"] == venue_accounts.PROVIDER:
         dpe = get_dpe_client()
         account = await venue_accounts.connected_account(database, existing["bar_id"])
+        # Known to be held by an earlier seller, which this credential cannot reach. With
+        # an unknown seller the provider is still asked: it answers "not found" if not its own.
+        if account and existing["provider_seller_id"] not in (None, account["seller_user_id"]):
+            account = None
         credential = await venue_accounts.usable_credential(database, dpe, account) if account else None
         if credential and existing["provider_customer_id"] and existing["provider_card_id"]:
             try:
@@ -982,7 +1000,7 @@ async def delete_card(
                     "Card %s removed locally; venue %s authorization unusable", card_id, existing["bar_id"])
         else:
             logging.getLogger(__name__).warning(
-                "Card %s removed locally; venue %s has no connected account", card_id, existing["bar_id"])
+                "Card %s removed locally; venue %s is not connected to its seller", card_id, existing["bar_id"])
 
     delete_query = PaymentCard.__table__.delete().where(PaymentCard.id == card_id)
     await database.execute(delete_query)
