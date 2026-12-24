@@ -14,6 +14,7 @@ kill_timeout = '10s'
 [env]
   PORT = '8080'
   PYTHONUNBUFFERED = '1'
+  BARZ_BACKEND_URL = 'https://barz-backend-bold-sun-5691.fly.dev'
 
 [http_service]
   internal_port = 8080

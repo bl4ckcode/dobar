@@ -217,9 +217,14 @@ class MercadoPagoGateway(PaymentGateway):
                 error = candidate
         except (ValueError, AttributeError):
             pass
+        # Which call was refused, ids masked: one card save makes up to four.
+        operation = f"{response.request.method} " + "/".join(
+            part if part == "v1" or not any(ch.isdigit() for ch in part) else "{id}"
+            for part in response.request.url.path.split("/")
+        )
         _logger.warning(
-            "Mercado Pago API error status=%s error=%s causes=%s request_id=%s",
-            status, error, cause or "-", request_id,
+            "Mercado Pago API error operation=%s status=%s error=%s causes=%s request_id=%s",
+            operation, status, error, cause or "-", request_id,
         )
         if status in (400, 422):
             return self._error("Mercado Pago rejected payment data", error_code="VALIDATION_ERROR")
@@ -589,15 +594,17 @@ class MercadoPagoGateway(PaymentGateway):
         """The email that identifies this buyer among the seller's stored customers.
 
         Kept apart from ``_payer_email``: that alias only has to be accepted, while two
-        buyers must never share this one. In sandbox Mercado Pago wants test customers
-        named ``test_payer_[0-9]{1,10}@testuser.com``, so the digits come from a hash of
-        the buyer's own address. Real addresses are used as they are.
+        buyers must never share this one, so its digits come from a hash of the buyer's
+        own address. The domain is not @testuser.com: a sandbox (TEST-) token belongs to
+        a real seller, and ``POST /v1/customers`` refuses even the documented
+        ``test_payer_<digits>@testuser.com`` there with 150 "invalid users involved"
+        (seen 2026-12-24). Real addresses are used as they are.
         """
         email = str(customer.get("email") or "")
         if self._payer_email(customer, token) == email:
             return email
         digest = int(hashlib.sha256(email.lower().encode()).hexdigest(), 16) % 10**10
-        return f"test_payer_{digest}@testuser.com"
+        return f"test.payer.{digest}@example.com"
 
     async def _find_customer(self, token: str, customer: Dict[str, Any]):
         """Return (customer_id or None, None) or (None, error dict)."""

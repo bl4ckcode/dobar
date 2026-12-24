@@ -376,7 +376,7 @@ def test_stored_customers_never_share_an_identity():
     assert gateway._payer_email(one, "TEST-x") == gateway._payer_email(two, "TEST-x")
     emails = {gateway._customer_email(c, "TEST-x") for c in (one, two)}
     assert len(emails) == 2
-    assert all(re.fullmatch(r"test_payer_[0-9]{1,10}@testuser\.com", e) for e in emails)
+    assert all(re.fullmatch(r"test\.payer\.[0-9]{1,10}@example\.com", e) for e in emails)
     assert gateway._customer_email({"email": "ana@gmail.com"}, "TEST-x") == "ana@gmail.com"
     assert gateway._customer_email(one, "APP_USR-x") == "a_b@testuser.com"
 

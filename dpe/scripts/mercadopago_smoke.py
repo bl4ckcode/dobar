@@ -15,6 +15,9 @@ Steps:
               email      payer email replaced with a non-@testuser.com address
               bare       both changes
   pix       one Pix payment with the app's payer data
+  save-card saves each of SAVE_CARDS through MercadoPagoGateway.save_card, printing every
+            call, then deletes them (the sandbox customer stays). A refused card is retried
+            with its method and issuer named. Opt-in: --only save-card
 
 Credentials (env, never printed):
   MP_SELLER_ACCESS_TOKEN   TEST-... access token of a real (production) seller account: its
@@ -61,6 +64,10 @@ from dobar_payment.gateways.mercadopago import API_BASE, MercadoPagoGateway  # n
 
 # Mercado Pago's Brazil test Mastercard; the holder name picks the outcome (APRO = approved).
 TEST_CARD = {"number": "5031433215406351", "cvv": "123", "holder": "APRO"}
+# Cards tried by save-card: the ones in Mercado Pago's current Brazil guide, then the older
+# one above. A card can be accepted for payment and still be refused for saving (132).
+SAVE_CARDS = [("master-3311", "5480832801033311"), ("visa-5682", "4235647728025682"),
+              ("master-6351", TEST_CARD["number"])]
 # The CPF Mercado Pago's test guides use for Brazilian test buyers.
 TEST_CPF = "12345678909"
 # The homologation test buyer (user 3946426854), whose address the app sends. A payment names
@@ -77,6 +84,7 @@ class Recorder(httpx.AsyncBaseTransport):
     def __init__(self, inner: httpx.AsyncBaseTransport):
         self.inner = inner
         self.last: Optional[Tuple[int, Any, str]] = None
+        self.calls: List[str] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self.inner.handle_async_request(request)
@@ -86,6 +94,12 @@ class Recorder(httpx.AsyncBaseTransport):
         except ValueError:
             body = response.text[:500]
         self.last = (response.status_code, body, response.headers.get("x-request-id", "-"))
+        call = f"{request.method} {request.url.path} -> HTTP {response.status_code}"
+        if response.status_code >= 400 and isinstance(body, dict):
+            causes = [c for c in body.get("cause") or [] if isinstance(c, dict)]
+            call += f" {body.get('message') or '-'}" + "".join(
+                f" | {c.get('code')}: {c.get('description')}" for c in causes)
+        self.calls.append(call)
         return response
 
 
@@ -100,6 +114,15 @@ def offline_transport() -> httpx.MockTransport:
                 {"id": "master", "payment_type_id": "credit_card", "issuer": {"id": 24}}]})
         if path == "/v1/card_tokens":
             return httpx.Response(201, json={"id": uuid.uuid4().hex})
+        if path == "/v1/customers/search":
+            return httpx.Response(200, json={"results": []})
+        if path == "/v1/customers":
+            return httpx.Response(201, json={"id": "1-offline"})
+        if path == "/v1/customers/1-offline/cards":
+            return httpx.Response(201, json={"id": "9", "last_four_digits": "6351",
+                                             "payment_method": {"id": "master"}})
+        if path == "/v1/customers/1-offline/cards/9":
+            return httpx.Response(200, json={"id": "9"})
         if path == "/v1/payments":
             body = json.loads(request.content)
             if body.get("application_fee") or body["payer"].get("email", "").endswith("@testuser.com"):
@@ -150,9 +173,10 @@ class Smoke:
               f"tags={tags}")
         return me
 
-    async def card_token(self) -> Dict[str, Any]:
+    async def card_token(self, number: str = TEST_CARD["number"],
+                         expiry: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
         """What the app does: brand from the BIN, then POST /v1/card_tokens with the public key."""
-        number = TEST_CARD["number"]
+        month, year = expiry or (11, date.today().year + 2)
         async with self._client() as client:
             search = await client.get("/v1/payment_methods/search", params={
                 "public_key": self.public_key, "bins": number[:8]})
@@ -163,7 +187,7 @@ class Smoke:
             response = await client.post("/v1/card_tokens", params={"public_key": self.public_key},
                                          json={
                 "card_number": number, "security_code": TEST_CARD["cvv"],
-                "expiration_month": 11, "expiration_year": date.today().year + 2,
+                "expiration_month": month, "expiration_year": year,
                 "cardholder": {"name": TEST_CARD["holder"],
                                "identification": {"type": "CPF", "number": TEST_CPF}},
             })
@@ -217,6 +241,83 @@ class Smoke:
     async def pix(self) -> None:
         await self.charge("pix/app", {"type": "pix"}, email=self.payer_email, fee=True)
 
+    async def save_card(self) -> None:
+        """Find or create the buyer once, then save each card through the gateway."""
+        customer = {"name": "Teste Comprador", "email": self.payer_email, "document": TEST_CPF}
+        self.recorder.calls.clear()
+        customer_id, error = await self.gateway._find_or_create_customer(
+            self.seller_token, customer, f"smoke-{uuid.uuid4()}")
+        print(f"\n[{'FAIL' if error else 'PASS'}] customer "
+              f"({self.gateway._customer_email(customer, self.seller_token)})")
+        for call in self.recorder.calls:
+            print(f"    {call}")
+        if error:
+            self.results.append(("customer", False, str(error.get("message"))))
+            if self.recorder.calls and "POST /v1/customers ->" in self.recorder.calls[-1]:
+                await self.diagnose_customer()
+            return
+        for label, number in SAVE_CARDS:
+            await self.save_one_card(f"save/{label}", number, customer, customer_id)
+
+    async def save_one_card(self, name: str, number: str, customer: Dict[str, Any],
+                            customer_id: str) -> None:
+        try:
+            card = await self.card_token(number, (11, 2030))
+        except RuntimeError as exc:
+            self.results.append((name, False, str(exc)))
+            print(f"\n[FAIL] {name}: {exc}")
+            return
+        self.recorder.calls.clear()
+        result = await self.gateway.save_card(
+            card["token"], customer=customer, customer_id=customer_id,
+            idempotency_key=f"smoke-{uuid.uuid4()}", seller_credential=self.credential)
+        ok = bool(result.get("success"))
+        outcome = self.recorder.calls[-1] if self.recorder.calls else str(result.get("message"))
+        self.results.append((name, ok, "saved" if ok else outcome))
+        print(f"\n[{'PASS' if ok else 'FAIL'}] {name} "
+              f"(method={card['payment_method_id']} issuer={card['issuer_id']})\n    {outcome}")
+        if ok:
+            await self.remove_card(customer_id, result["card_id"])
+            return
+        # Not what production sends: does naming the method and issuer change the answer?
+        try:
+            card = await self.card_token(number, (11, 2030))
+        except RuntimeError as exc:
+            print(f"    with method and issuer: {exc}")
+            return
+        body = {k: v for k, v in card.items() if v}
+        async with self._client() as client:
+            response = await client.post(
+                f"/v1/customers/{customer_id}/cards", json=body,
+                headers={"Authorization": f"Bearer {self.seller_token}",
+                         "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
+        print(f"    with method and issuer: {self.recorder.calls[-1]}")
+        if response.status_code < 400:
+            await self.remove_card(customer_id, str(response.json()["id"]))
+
+    async def remove_card(self, customer_id: str, card_id: str) -> None:
+        removed = await self.gateway.delete_card(
+            customer_id, card_id, seller_credential=self.credential)
+        if not removed.get("success"):
+            print("    note: the test card could not be deleted")
+
+    async def diagnose_customer(self) -> None:
+        """Customer creation refused: is it the address or the CPF? Created ones are deleted."""
+        digits = str(uuid.uuid4().int)[:10]
+        cpf = {"identification": {"type": "CPF", "number": TEST_CPF}}
+        variants = [("example.com, no CPF", {"email": f"smoke.{digits}@example.com"}),
+                    ("test_payer, no CPF", {"email": f"test_payer_{digits}@testuser.com"}),
+                    ("test_payer + CPF", {"email": f"test_payer_{digits}@testuser.com", **cpf})]
+        headers = {"Authorization": f"Bearer {self.seller_token}"}
+        print("    customer creation variants:")
+        async with self._client() as client:
+            for name, body in variants:
+                response = await client.post("/v1/customers", json=body, headers={
+                    **headers, "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
+                print(f"      {name}: {self.recorder.calls[-1]}")
+                if response.status_code < 400:
+                    await client.delete(f"/v1/customers/{response.json()['id']}", headers=headers)
+
 
 async def run(args: argparse.Namespace) -> int:
     stored_credential = False
@@ -234,8 +335,8 @@ async def run(args: argparse.Namespace) -> int:
         fee_bps = int(os.getenv("MP_APPLICATION_FEE_BPS") or 0)
         if not token:
             sys.exit("Set MP_SELLER_ACCESS_TOKEN (or MP_SELLER_CREDENTIAL + MP_CREDENTIAL_KEYS).")
-        if "matrix" in args.only and not public_key:
-            sys.exit("The card matrix needs MP_PUBLIC_KEY (the seller's public key).")
+        if {"matrix", "save-card"} & args.only and not public_key:
+            sys.exit("Card checks need MP_PUBLIC_KEY (the seller's public key).")
 
     smoke = Smoke(transport, token, public_key, fee_bps,
                   os.getenv("MP_PAYER_EMAIL") or APP_EMAIL, args.amount)
@@ -255,12 +356,14 @@ async def run(args: argparse.Namespace) -> int:
         print("note: this venue is connected with a test account's APP_USR- token; "
               "the Payments API is expected to refuse it. Reconnect it with a real account.")
     print(f"application fee: {fee_bps} bps of R$ {args.amount:.2f}")
-    if not ({"matrix", "pix"} & args.only):
+    if not ({"matrix", "pix", "save-card"} & args.only):
         print("\nSeller identified; no payment checks selected.")
     if "matrix" in args.only:
         await smoke.matrix()
     if "pix" in args.only:
         await smoke.pix()
+    if "save-card" in args.only:
+        await smoke.save_card()
 
     print("\nSummary")
     for name, ok, detail in smoke.results:
@@ -273,7 +376,7 @@ def main() -> int:
                                      formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="canned answers, no keys")
     parser.add_argument("--only", default="whoami,matrix,pix",
-                        help="comma list of: whoami,matrix,pix (whoami always runs)")
+                        help="comma list of: whoami,matrix,pix,save-card (whoami always runs)")
     parser.add_argument("--amount", type=float, default=24.73, help="reais, default 24.73")
     args = parser.parse_args()
     args.only = set(args.only.split(","))
