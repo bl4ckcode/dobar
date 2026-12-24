@@ -29,6 +29,8 @@ from .schemas import (
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
     MercadoPagoDeleteCardRequest,
+    MercadoPagoListCardsRequest,
+    MercadoPagoListCardsResponse,
 MercadoPagoRefreshRequest,
 MercadoPagoSaveCardRequest,
 MercadoPagoSavedCardResponse,
@@ -1113,6 +1115,23 @@ class MercadoPagoRoutes:
         return MercadoPagoSavedCardResponse.model_validate(
             {k: v for k, v in result.items() if k in MercadoPagoSavedCardResponse.model_fields and v is not None}
         ), 200
+
+    @staticmethod
+    async def list_cards(
+        request: MercadoPagoListCardsRequest,
+    ) -> tuple[MercadoPagoListCardsResponse | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.list_cards(
+            customer_id=request.customer_id,
+            customer={"email": request.email} if request.email else None,
+            seller_credential=request.seller_credential,
+        )
+        if result.get("status") == "error":
+            return MercadoPagoRoutes._plain_error(result, request_id)
+        return MercadoPagoListCardsResponse.model_validate(result), 200
 
     @staticmethod
     async def delete_card(

@@ -57,6 +57,11 @@ void main() {
     );
     expect(find.byType(CheckinPage), findsOneWidget);
     expect(find.text('Check-in'), findsWidgets);
+    final title = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('Check-in'),
+    );
+    expect(tester.getTopLeft(title).dx, 16, reason: 'left-aligned title');
     verify(() => bloc.add(const LoadActiveCheckin())).called(1);
   });
 }

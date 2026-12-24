@@ -3,9 +3,11 @@
 import hashlib
 import hmac
 import json
+import re
 import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -326,37 +328,74 @@ def test_webhook_backend_rejection_asks_for_retry(client, gateway, provider, bac
     assert response.status_code == 503
 
 
-def test_payer_keeps_test_buyer_email_by_default():
-    # A test seller needs the real test buyer; rewriting it makes the pair mismatch (2034).
-    payer = MercadoPagoGateway({})._payer({"email": "test_user_1@testuser.com"})
-    assert payer["email"] == "test_user_1@testuser.com"
+TEST_BUYER = {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
+              "document": "12345678909"}
+REWRITTEN = "test.user.1685351084628373342@example.com"
 
 
-def test_payer_swaps_mercadopago_test_buyer_email_when_enabled():
-    # A non-test seller refuses a @testuser.com payer with 2034; any other address works.
-    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": "true"})
-    payer = gateway._payer(
-        {"email": "test_user_1685351084628373342@testuser.com", "name": "Teste Comprador",
-         "document": "12345678909"}
-    )
-    assert payer["email"] == "test.user.1685351084628373342@example.com"
+@pytest.mark.parametrize("override,token,expected", [
+    (None, "TEST-seller", REWRITTEN),  # the smoke matrix: 2034 with the original address
+    (None, "APP_USR-seller", TEST_BUYER["email"]),
+    ("true", "APP_USR-seller", REWRITTEN),
+    ("false", "TEST-seller", TEST_BUYER["email"]),
+])
+def test_payer_email_for_mercadopago_test_buyers(override, token, expected):
+    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": override})
+    payer = gateway._payer(TEST_BUYER, token)
+    assert payer["email"] == expected
     assert payer["identification"] == {"type": "CPF", "number": "12345678909"}
-    assert gateway._payer({"email": "ana@gmail.com"})["email"] == "ana@gmail.com"
+    assert gateway._payer({"email": "ana@gmail.com"}, token)["email"] == "ana@gmail.com"
+
+
+def test_rewrite_override_reaches_the_gateway_from_the_environment(monkeypatch):
+    from dobar_payment.api import app as api_app
+    from dobar_payment.factory import GatewayRegistry
+
+    for key, value in {"MP_CLIENT_ID": "a", "MP_CLIENT_SECRET": "b", "MP_CREDENTIAL_KEYS": KEY,
+                       "MP_REDIRECT_URI": "https://x", "MP_REWRITE_TEST_BUYER_EMAIL": "true"}.items():
+        monkeypatch.setenv(key, value)
+    loaded = api_app._load_gateways_from_env()["mercadopago"]
+    assert loaded._rewrite_test_buyer_email is True
+    assert GatewayRegistry()._configs["mercadopago"]["MP_REWRITE_TEST_BUYER_EMAIL"] == "true"
+
+
+def test_stored_customers_never_share_an_identity():
+    # Both payment aliases collapse to a.b@example.com; the stored customers must not.
+    gateway = MercadoPagoGateway({})
+    one, two = {"email": "a_b@testuser.com"}, {"email": "a.b@testuser.com"}
+    assert gateway._payer_email(one, "TEST-x") == gateway._payer_email(two, "TEST-x")
+    emails = {gateway._customer_email(c, "TEST-x") for c in (one, two)}
+    assert len(emails) == 2
+    assert all(re.fullmatch(r"test_payer_[0-9]{1,10}@testuser\.com", e) for e in emails)
+    assert gateway._customer_email({"email": "ana@gmail.com"}, "TEST-x") == "ana@gmail.com"
+    assert gateway._customer_email(one, "APP_USR-x") == "a_b@testuser.com"
 
 
 @pytest.mark.asyncio
-async def test_customer_lookup_covers_rewritten_and_original_email():
-    gateway = MercadoPagoGateway({"MP_REWRITE_TEST_BUYER_EMAIL": "true"})
+async def test_customer_lookup_tries_own_identity_then_original_email():
+    gateway = MercadoPagoGateway({})
     searched = []
 
     async def call(method, path, token, **kw):
-        if method == "GET":
-            searched.append(path.split("email=")[1])
-            found = [{"id": 7}] if "testuser.com" in path or "testuser" in path.replace("%40", "@") else []
-            return MagicMock(status_code=200, json=lambda: {"results": found}), None
-        raise AssertionError("must reuse the customer stored under the original email")
+        assert method == "GET", "must reuse the customer stored under the original email"
+        email = parse_qs(urlparse(path).query)["email"][0]
+        searched.append(email)
+        # The first answer is somebody else's customer and must be ignored.
+        found = {"id": 7, "email": email} if email == "test_user_1@testuser.com" else {
+            "id": 9, "email": "someone.else@example.com"}
+        return MagicMock(status_code=200, json=lambda: {"results": [found]}), None
 
     gateway._call = call
     customer = {"email": "test_user_1@testuser.com"}
-    assert await gateway._find_or_create_customer("t", customer, "k") == ("7", None)
-    assert len(searched) == 2  # rewritten address first, then the original
+    assert await gateway._find_or_create_customer("TEST-x", customer, "k") == ("7", None)
+    assert searched == [gateway._customer_email(customer, "TEST-x"), "test_user_1@testuser.com"]
+
+
+def test_list_cards_route_returns_ids_and_dates(client, gateway):
+    gateway.list_cards = AsyncMock(return_value={"success": True, "customer_id": "c1", "cards": [
+        {"card_id": "k1", "created_at": "2026-12-23T19:00:00.000-04:00"}]})
+    response = client.post("/mercadopago/cards/list",
+                           json={"seller_credential": "sealed", "email": "ana@example.com"})
+    assert response.status_code == 200, response.text
+    assert response.json()["cards"][0]["card_id"] == "k1"
+    assert gateway.list_cards.await_args.kwargs["customer"] == {"email": "ana@example.com"}

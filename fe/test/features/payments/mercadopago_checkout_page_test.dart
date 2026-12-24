@@ -11,7 +11,12 @@ import 'package:barz/features/checkin/domain/models/checkin_model.dart';
 import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
 import 'package:barz/features/checkin/presentation/bloc/checkin_state.dart';
 import 'package:barz/features/payments/data/services/mercadopago_card_tokenizer.dart';
+import 'package:barz/core/network/error/failures.dart';
+import 'package:barz/features/payments/domain/models/payment_method.dart';
 import 'package:barz/features/payments/domain/services/card_tokenizer.dart';
+import 'package:barz/features/payments/domain/usecases/payment_usecase.dart';
+import 'package:barz/features/payments/presentation/widgets/save_card_consent_sheet.dart';
+import 'package:dartz/dartz.dart' show Either, Left, Right;
 import 'package:barz/features/payments/presentation/bloc/payment_bloc.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_event.dart';
 import 'package:barz/features/payments/presentation/bloc/payment_state.dart';
@@ -36,6 +41,8 @@ class _MockUserBloc extends Mock implements UserBloc {}
 class _MockPaymentBloc extends Mock implements PaymentBloc {}
 
 class _MockCheckinBloc extends Mock implements CheckinBloc {}
+
+class _MockUsecase extends Mock implements PaymentUsecase {}
 
 class _Config implements CheckoutPaymentConfigRepository {
   @override
@@ -73,6 +80,20 @@ class _Checkout {
   final payment = _MockPaymentBloc();
   final checkin = _MockCheckinBloc();
   final tokenizer = _Tokenizer();
+  final usecase = _MockUsecase();
+  Either<Failure, PaymentMethod> saveResult = Right(
+    PaymentMethod.fromJson({
+      'id': 7,
+      'provider': 'mercadopago',
+      'bar_id': 17,
+      'provider_card_id': 'card-1',
+      'brand': 'master',
+      'last_four': '3311',
+      'exp_month': 11,
+      'exp_year': 2030,
+      'is_usable': true,
+    }),
+  );
   final cartStates = StreamController<CartState>.broadcast();
   final sent = <PaymentEvent>[];
   final checkouts = <Checkout>[];
@@ -157,7 +178,16 @@ class _Checkout {
     );
     when(() => checkin.stream).thenAnswer((_) => const Stream.empty());
 
+    when(
+      () => usecase.addMercadoPagoCard(
+        barId: any(named: 'barId'),
+        cardToken: any(named: 'cardToken'),
+        consentVersion: any(named: 'consentVersion'),
+      ),
+    ).thenAnswer((_) async => saveResult);
+
     getItInjector
+      ..registerSingleton<PaymentUsecase>(usecase)
       ..registerSingleton<CheckinBloc>(checkin)
       ..registerSingleton<CheckoutPaymentConfigRepository>(_Config())
       ..registerSingleton<MercadoPagoCardTokenizer>(tokenizer);
@@ -268,6 +298,54 @@ void main() {
     final method = page.charges.single.request.toJson()['payment_method'];
     expect(method['token'], 'mp-token-1');
     expect(method['provider_method_id'], 'master');
+  });
+
+  testWidgets('agreeing to save stores the card right away, before any '
+      'payment, and lists it once', (tester) async {
+    final page = _Checkout(tester);
+    await page.open();
+    await page.addCard(save: true);
+
+    verify(
+      () => page.usecase.addMercadoPagoCard(
+        barId: 17,
+        cardToken: 'mp-token-2',
+        consentVersion: cardConsentVersion,
+      ),
+    ).called(1);
+    expect(page.charges, isEmpty);
+    final methods = tester.widget<PaymentMethodsCard>(
+      find.byType(PaymentMethodsCard),
+    );
+    expect(methods.savedCards, hasLength(1));
+  });
+
+  testWidgets('declining to save sends nothing', (tester) async {
+    final page = _Checkout(tester);
+    await page.open();
+    await page.addCard(save: false);
+    verifyNever(
+      () => page.usecase.addMercadoPagoCard(
+        barId: any(named: 'barId'),
+        cardToken: any(named: 'cardToken'),
+        consentVersion: any(named: 'consentVersion'),
+      ),
+    );
+  });
+
+  testWidgets('a failed save is reported and the card can still pay', (
+    tester,
+  ) async {
+    final page = _Checkout(tester)
+      ..saveResult = const Left(ServerFailure('Could not save', 422));
+    await page.open();
+    await page.addCard(save: true);
+    expect(find.text('Could not save'), findsOneWidget);
+
+    await page.pay();
+    await page.finishCheckout();
+    final method = page.charges.single.request.toJson()['payment_method'];
+    expect(method['token'], 'mp-token-1');
   });
 
   testWidgets('the card chosen at Pay is charged even if the selection '

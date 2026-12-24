@@ -40,6 +40,19 @@ class PaymentCard(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class CardSaveAttempt(Base):
+    """A Mercado Pago card save whose outcome is not recorded yet (see card_saves)."""
+
+    __tablename__ = "card_save_attempts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, index=True, nullable=False)
+    bar_id = Column(Integer, ForeignKey("bars.id", ondelete="CASCADE"), nullable=False)
+    provider_customer_id = Column(String(64), nullable=True)
+    started_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
 class VenuePaymentAccount(Base):
     """A venue's own payment-provider account (Mercado Pago Split 1:1).
 

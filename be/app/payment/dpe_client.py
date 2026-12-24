@@ -235,6 +235,13 @@ class DPEClient:
             body["customer_id"] = customer_id
         return await self._mercadopago("", body, prefix="cards")
 
+    async def mercadopago_list_cards(
+        self, seller_credential: str, customer_id: Optional[str] = None, email: Optional[str] = None
+    ) -> Dict[str, Any]:
+        body = {"seller_credential": seller_credential}
+        body.update({"customer_id": customer_id} if customer_id else {"email": email})
+        return await self._mercadopago("list", body, prefix="cards/")
+
     async def mercadopago_delete_card(
         self, seller_credential: str, customer_id: str, card_id: str
     ) -> Dict[str, Any]:

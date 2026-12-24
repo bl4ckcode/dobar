@@ -1,6 +1,6 @@
 # Frontend ↔ backend communication
 
-Last updated: 2026-12-18
+Last updated: 2026-12-23
 
 Rolling handoff: one latest update per sender. Git and Linear own history. Implementation and local checks do not establish deployment, provider or native-device E2E acceptance.
 
@@ -15,11 +15,11 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Imple
 
 ## Latest frontend update
 
-- Date: 2026-12-18. Scope: [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md) Mercado Pago connect step and checkout card tokenization. Implemented, analyzed and unit/widget tested locally; venue connection confirmed against the sandbox seller on fly.dev; card/Pix sandbox payments not yet run.
+- Date: 2026-12-23. Scope: [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md) Mercado Pago connect step and checkout card tokenization. Implemented, analyzed and unit/widget tested locally; venue connection confirmed against the sandbox seller on fly.dev; card/Pix sandbox payments not yet run.
 - New [venue_payments](../fe/lib/features/venue_payments) feature reads `GET /bars/{bar_id}/payment-account`, calls `POST …/payment-account/mercadopago/connect` (owner) and opens `authorization_url` (web: same tab; mobile: system browser, status re-read on resume), and `DELETE …/payment-account/mercadopago` after confirmation. Only `https://mercadopago.com` or `https://*.mercadopago.com` URLs are opened (exact host or `.mercadopago.com` suffix).
 - Placement: business settings "Recebimentos" (owners manage; `billing:view` members see status) and the B02 "venue created" screen. B02 no longer has a receiving step (five steps: find, details, photos, hours, review); a draft whose `next_step` is still `receiving` resumes at photos, and the app stops sending `bank_account`. `/business/settings?mercadopago=connected|error&reason=…` shows the result once and reselects the venue named by `bar_id`; the dashboard also remembers each user's active venue across reloads, so BE `MP_CONNECT_RETURN_URL` should be `https://<web host>/business/settings` (path URL strategy).
 - `VENUE_PAYMENTS_UNAVAILABLE` added to [error codes](../fe/lib/core/error/error_codes.dart) and the [error contract](../fe/.docs/API_ERROR_CONTRACT.md). Tests: [venue payments](../fe/test/features/venue_payments).
-- Checkout reads `GET /bars/{bar_id}/payment-config`. At Mercado Pago venues it hides saved cards and skips billing address, tokenizes the typed card straight to Mercado Pago with the venue's `public_key` ([tokenizer](../fe/lib/features/payments/data/services/mercadopago_card_tokenizer.dart)), and sends `POST /payments/v2/charge` with `payment_method: {type: card, token, provider_method_id, issuer_id?, installments: 1}`. The one-use token is dropped after a decline. `available: false` blocks paying with a localized message. Tests: [checkout](../fe/test/features/payments/mercadopago_card_checkout_test.dart).
+- Checkout reads `GET /bars/{bar_id}/payment-config`. At Mercado Pago venues it lists only the usable cards saved at that venue (each payment asks for the CVV again), hides the saved copy of the card just typed until that one-use token is dropped, skips billing address, tokenizes the typed card straight to Mercado Pago with the venue's `public_key` ([tokenizer](../fe/lib/features/payments/data/services/mercadopago_card_tokenizer.dart)), and sends `POST /payments/v2/charge` with `payment_method: {type: card, token, provider_method_id, issuer_id?, installments: 1}`. The one-use token is dropped after a decline. When the customer agrees to save the card (2026-12-23), the app calls `POST /me/cards/mercadopago` with a second one-use token right after consent, before and regardless of the payment. `available: false` blocks paying with a localized message. Tests: [checkout](../fe/test/features/payments/mercadopago_card_checkout_test.dart).
 - Date: 2026-12-14. Scope: [C11](../.specs/mvp-v0.1/C11-order-tracking.md) order tracking. Implemented and tested locally; not deployed. Offset-less BE datetimes are read as UTC; order tracking uses `WS /ws/orders/{id}/status` with 20 s polling fallback; statuses never move backwards. Tests: [orders](../fe/test/features/orders).
 
 ## Latest backend update
