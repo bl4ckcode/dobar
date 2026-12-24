@@ -379,6 +379,7 @@ async def refresh_due_accounts(db, dpe, now: Optional[datetime] = None) -> int:
 async def venue_account_refresh_worker(interval_seconds: int = 3600):
     from app.database import database
 
+    from .card_saves import reconcile_card_saves
     from .dpe_client import get_dpe_client
 
     while True:
@@ -386,6 +387,7 @@ async def venue_account_refresh_worker(interval_seconds: int = 3600):
             await purge_settled_credentials(database)
             if mercadopago_purchases_enabled():
                 await refresh_due_accounts(database, get_dpe_client())
+                await reconcile_card_saves(database, get_dpe_client())
         except asyncio.CancelledError:
             raise
         except Exception as exc:

@@ -578,13 +578,24 @@ class MercadoPagoGateway(PaymentGateway):
             _logger.error("Mercado Pago card request failed (%s)", type(exc).__name__)
             return None, self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
 
-    async def _find_or_create_customer(
-        self, token: str, customer: Dict[str, Any], idempotency_key: str
-    ):
-        """Return (customer_id, None) or (None, error dict)."""
-        # Look under the email customers are created with, then the original one so
-        # customers stored before the sandbox rewrite are still found.
-        for email in dict.fromkeys([self._payer_email(customer, token), customer["email"]]):
+    def _customer_email(self, customer: Dict[str, Any], token: str) -> str:
+        """The email that identifies this buyer among the seller's stored customers.
+
+        Kept apart from ``_payer_email``: that alias only has to be accepted, while two
+        buyers must never share this one. In sandbox Mercado Pago wants test customers
+        named ``test_payer_[0-9]{1,10}@testuser.com``, so the digits come from a hash of
+        the buyer's own address. Real addresses are used as they are.
+        """
+        email = str(customer.get("email") or "")
+        if self._payer_email(customer, token) == email:
+            return email
+        digest = int(hashlib.sha256(email.lower().encode()).hexdigest(), 16) % 10**10
+        return f"test_payer_{digest}@testuser.com"
+
+    async def _find_customer(self, token: str, customer: Dict[str, Any]):
+        """Return (customer_id or None, None) or (None, error dict)."""
+        # The original address too, for customers stored before the sandbox alias.
+        for email in dict.fromkeys([self._customer_email(customer, token), customer["email"]]):
             response, error = await self._call(
                 "GET", f"/v1/customers/search?{urlencode({'email': email})}", token
             )
@@ -593,10 +604,21 @@ class MercadoPagoGateway(PaymentGateway):
             if response.status_code >= 400:
                 return None, self._provider_error(response)
             for found in response.json().get("results") or []:
-                if found.get("id"):
+                # Never take a customer the provider says has another address.
+                if found.get("id") and str(found.get("email") or email).lower() == email.lower():
                     return str(found["id"]), None
+        return None, None
+
+    async def _find_or_create_customer(
+        self, token: str, customer: Dict[str, Any], idempotency_key: str
+    ):
+        """Return (customer_id, None) or (None, error dict)."""
+        customer_id, error = await self._find_customer(token, customer)
+        if customer_id or error:
+            return customer_id, error
         payer = self._payer(customer, token)
-        body = {k: v for k, v in payer.items() if k in ("email", "first_name", "last_name")}
+        body = {k: v for k, v in payer.items() if k in ("first_name", "last_name")}
+        body["email"] = self._customer_email(customer, token)
         if payer.get("identification"):
             body["identification"] = payer["identification"]
         response, error = await self._call(
@@ -652,6 +674,42 @@ class MercadoPagoGateway(PaymentGateway):
             "exp_month": card.get("expiration_month"),
             "exp_year": card.get("expiration_year"),
             "issuer_id": str(issuer["id"]) if issuer.get("id") else None,
+        }
+
+    async def list_cards(
+        self,
+        customer_id: Optional[str] = None,
+        customer: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Ids and creation times of a customer's saved cards, found by id or email."""
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        if not customer_id and not (customer or {}).get("email"):
+            return self._error("customer_id or email is required", error_code="VALIDATION_ERROR")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        if not customer_id:
+            customer_id, error = await self._find_customer(token, customer or {})
+            if error:
+                return error
+            if not customer_id:
+                return {"success": True, "customer_id": None, "cards": []}
+        response, error = await self._call("GET", f"/v1/customers/{customer_id}/cards", token)
+        if error:
+            return error
+        if response.status_code >= 400:
+            return self._provider_error(response)
+        return {
+            "success": True,
+            "customer_id": str(customer_id),
+            "cards": [
+                {"card_id": str(card["id"]), "created_at": card.get("date_created")}
+                for card in response.json() or []
+                if card.get("id")
+            ],
         }
 
     async def delete_card(self, customer_id: str, card_id: str, **kwargs: Any) -> Dict[str, Any]:

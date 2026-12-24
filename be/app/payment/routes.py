@@ -50,7 +50,7 @@ from .schemas import (
 from .models import IdempotencyKey, PaymentCard
 from . import get_payment_gateway, PaymentGateway, get_dpe_client, DPEClient
 from .dpe_client import DPE_SERVICE_SECRET
-from . import venue_accounts
+from . import card_saves, venue_accounts
 
 payment_router = APIRouter(prefix="/payments", tags=["Payments"])
 
@@ -883,12 +883,16 @@ async def add_mercadopago_card(
         PaymentCard.provider == venue_accounts.PROVIDER,
         PaymentCard.provider_customer_id.isnot(None)))
     key = hashlib.sha256(f"mpcard:{current_user.id}:{card_in.bar_id}:{card_in.card_token}".encode()).hexdigest()
+    customer_id = earlier["provider_customer_id"] if earlier else None
+    # Recorded first: if the outcome is lost, the worker removes the provider's copy.
+    attempt_id = await card_saves.begin(database, current_user.id, card_in.bar_id, customer_id)
     try:
         result = await dpe.mercadopago_save_card(
-            credential, card_in.card_token, customer, key,
-            customer_id=earlier["provider_customer_id"] if earlier else None)
+            credential, card_in.card_token, customer, key, customer_id=customer_id)
     except httpx.HTTPError:
         raise_payment_error({"status": "error", "http_status": 503, "message": "Payment service unavailable"})
+    if card_saves.was_rejected(result):
+        await card_saves.settle(database, attempt_id)
     if result.get("error_code") in venue_accounts.SELLER_ERRORS:
         await venue_accounts.mark_needs_reconnection(
             database, card_in.bar_id, result["error_code"], credential)
@@ -896,7 +900,7 @@ async def add_mercadopago_card(
     provider_card_id = str(result.get("card_id") or "")
     if not provider_card_id or not result.get("last_four") or not result.get("brand"):
         raise APIError.server_error("Payment provider did not return a saved card")
-    reference = f"mp:{card_in.bar_id}:{provider_card_id}"
+    reference = card_saves.card_reference(card_in.bar_id, provider_card_id)
     now = datetime.utcnow()
     try:
         async with database.transaction():
@@ -906,6 +910,7 @@ async def add_mercadopago_card(
             if existing:
                 if existing["user_id"] != current_user.id:
                     raise APIError.conflict("Card already added")
+                await card_saves.settle(database, attempt_id)
                 return _card_payload(existing)
             card_id = await database.execute(PaymentCard.__table__.insert().values(
                 user_id=current_user.id, card_token=reference, last_four=result["last_four"],
@@ -915,6 +920,7 @@ async def add_mercadopago_card(
                 provider_customer_id=result["customer_id"], provider_card_id=provider_card_id,
                 issuer_id=result.get("issuer_id"), consent_version=card_in.consent_version,
                 consented_at=now, created_at=now, updated_at=now))
+            await card_saves.settle(database, attempt_id)
     except (sqlite3.IntegrityError, sqlalchemy.exc.IntegrityError, UniqueViolationError):
         raise APIError.conflict("Card already added") from None
     created = await database.fetch_one(PaymentCard.__table__.select().where(PaymentCard.id == card_id))

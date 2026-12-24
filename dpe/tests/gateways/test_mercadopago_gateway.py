@@ -387,3 +387,22 @@ async def test_charge_with_saved_card_pays_as_customer():
         amount_cents=1000,
     )
     assert body_of(rec.requests[0])["payer"] == {"type": "customer", "id": "cust-9"}
+
+
+async def test_list_cards_finds_the_customer_by_email():
+    gateway, rec = make_gateway([
+        httpx.Response(200, json={"results": [{"id": "cust-9", "email": "ana@example.com"}]}),
+        httpx.Response(200, json=[{"id": 5, "date_created": "2026-12-23T10:00:00.000-04:00"}]),
+    ])
+    result = await gateway.list_cards(
+        customer={"email": "ana@example.com"}, seller_credential=sealed(gateway))
+    assert result["customer_id"] == "cust-9"
+    assert result["cards"] == [{"card_id": "5", "created_at": "2026-12-23T10:00:00.000-04:00"}]
+    assert rec.requests[1].url.path == "/v1/customers/cust-9/cards"
+
+
+async def test_list_cards_without_a_customer_is_empty():
+    gateway, _ = make_gateway([httpx.Response(200, json={"results": []})])
+    result = await gateway.list_cards(
+        customer={"email": "ana@example.com"}, seller_credential=sealed(gateway))
+    assert result == {"success": True, "customer_id": None, "cards": []}

@@ -265,6 +265,22 @@ class MercadoPagoSavedCardResponse(BaseModel):
     issuer_id: Optional[str] = None
 
 
+class MercadoPagoListCardsRequest(BaseModel):
+    seller_credential: str = Field(..., min_length=1, repr=False)
+    customer_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    email: Optional[str] = Field(default=None, min_length=3, max_length=320, repr=False)
+
+
+class MercadoPagoListedCard(BaseModel):
+    card_id: str
+    created_at: Optional[datetime] = None
+
+
+class MercadoPagoListCardsResponse(BaseModel):
+    customer_id: Optional[str] = None
+    cards: list[MercadoPagoListedCard] = Field(default_factory=list)
+
+
 class MercadoPagoDeleteCardRequest(BaseModel):
     seller_credential: str = Field(..., min_length=1, repr=False)
     customer_id: str = Field(..., min_length=1, max_length=64)

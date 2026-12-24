@@ -17,25 +17,27 @@ Steps:
   pix       one Pix payment with the app's payer data
 
 Credentials (env, never printed):
-  MP_SELLER_ACCESS_TOKEN   the venue's (test seller's) access token. Either the token
-                           in the test seller's own panel (Your integrations ->
-                           Credentials), or the OAuth one Dobar stores, see below.
+  MP_SELLER_ACCESS_TOKEN   TEST-... access token of a real (production) seller account: its
+                           application -> Credenciais de teste. Mercado Pago documents this
+                           setup for the Payments API and says not to substitute a test
+                           account's own APP_USR- token (it answers 401, cause 7).
   MP_SELLER_CREDENTIAL     alternative: the sealed credential the backend stores for the
   MP_CREDENTIAL_KEYS         venue (venue_payment_accounts), opened with the DPE keys.
-  MP_PUBLIC_KEY            the seller's public key, used to tokenize the test card
-                           (the app uses the one GET /bars/{id}/payment-config returns).
+  MP_PUBLIC_KEY            the public key of the same credentials (TEST-...), used to tokenize
+                           the card (the app uses GET /bars/{id}/payment-config's).
   MP_APPLICATION_FEE_BPS   fee as production computes it (default 0: no fee at all).
   MP_REWRITE_TEST_BUYER_EMAIL  same override as production (true/false; unset = automatic).
-  MP_PAYER_EMAIL           payer email the app sends (default: a test-buyer address).
+  MP_PAYER_EMAIL           payer email the app sends (default: test buyer 3946426854's).
+  MP_EXPECTED_SELLER_ID    optional: refuse a token that belongs to any other account.
 
 Usage (from dpe/):
   MP_SELLER_ACCESS_TOKEN=... MP_PUBLIC_KEY=... MP_APPLICATION_FEE_BPS=... \\
       python scripts/mercadopago_smoke.py [--only whoami,matrix,pix] [--amount 24.73]
   python scripts/mercadopago_smoke.py --offline     # canned answers, no keys, no network
 
-Safety: refuses any token that is not a TEST- sandbox token. An OAuth token of a test
-seller (APP_USR-) is accepted only with --allow-oauth-test-token. Keys and card tokens are never
-printed; payer data is the fake buyer below.
+Safety: refuses a real account's production token. A test account's APP_USR- token is only
+accepted through MP_SELLER_CREDENTIAL, to reproduce what a connected venue really sends.
+Keys and card tokens are never printed; payer data is the fake buyer below.
 """
 
 from __future__ import annotations
@@ -61,6 +63,8 @@ from dobar_payment.gateways.mercadopago import API_BASE, MercadoPagoGateway  # n
 TEST_CARD = {"number": "5031433215406351", "cvv": "123", "holder": "APRO"}
 # The CPF Mercado Pago's test guides use for Brazilian test buyers.
 TEST_CPF = "12345678909"
+# The homologation test buyer (user 3946426854), whose address the app sends. A payment names
+# its buyer by email; Mercado Pago takes no user id there.
 APP_EMAIL = "test_user_1685351084628373342@testuser.com"
 CLEAN_EMAIL = "dobar.smoke.buyer@example.com"
 
@@ -90,7 +94,7 @@ def offline_transport() -> httpx.MockTransport:
         path = request.url.path
         if path == "/users/me":
             return httpx.Response(200, json={"id": 1, "nickname": "TESTOFFLINE", "site_id": "MLB",
-                                             "tags": ["test_user", "normal"]})
+                                             "tags": ["normal"]})
         if path == "/v1/payment_methods/search":
             return httpx.Response(200, json={"results": [
                 {"id": "master", "payment_type_id": "credit_card", "issuer": {"id": 24}}]})
@@ -192,9 +196,11 @@ class Smoke:
         if causes:
             detail += f" | causes: {causes}"
         self.results.append((name, ok, detail))
+        sent_email = self.gateway._payer_email(customer, self.seller_token)
+        payer = email if sent_email == email else f"{email} (sent as {sent_email})"
         sent_fee = "yes" if fee and self.fee_bps else "no"
         print(f"\n[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
-              f"    payer={email} application_fee={sent_fee} request_id={request_id}")
+              f"    payer={payer} application_fee={sent_fee} request_id={request_id}")
 
     async def matrix(self) -> None:
         variants = [("app", self.payer_email, True), ("no-fee", self.payer_email, False),
@@ -213,6 +219,7 @@ class Smoke:
 
 
 async def run(args: argparse.Namespace) -> int:
+    stored_credential = False
     if args.offline:
         transport: httpx.AsyncBaseTransport = offline_transport()
         token, public_key, fee_bps = "TEST-offline", "TEST-offline", 1000
@@ -222,6 +229,7 @@ async def run(args: argparse.Namespace) -> int:
         if not token and os.getenv("MP_SELLER_CREDENTIAL"):
             opener = MercadoPagoGateway({"MP_CREDENTIAL_KEYS": os.getenv("MP_CREDENTIAL_KEYS", "")})
             token = str(opener.open_credential(os.getenv("MP_SELLER_CREDENTIAL"))["access_token"])
+            stored_credential = True
         public_key = os.getenv("MP_PUBLIC_KEY", "")
         fee_bps = int(os.getenv("MP_APPLICATION_FEE_BPS") or 0)
         if not token:
@@ -232,17 +240,20 @@ async def run(args: argparse.Namespace) -> int:
     smoke = Smoke(transport, token, public_key, fee_bps,
                   os.getenv("MP_PAYER_EMAIL") or APP_EMAIL, args.amount)
     me = await smoke.whoami()
-    if not args.offline and not token.startswith("TEST-"):
-        # A test seller can still authorize a *production* marketplace app and get a
-        # production token (see MP_OAUTH_TEST_TOKEN), so the seller's test_user tag
-        # alone does not prove the payment stays in the sandbox.
-        is_test_user = "test_user" in (me.get("tags") or [])
-        if not (is_test_user and args.allow_oauth_test_token):
+    expected = os.getenv("MP_EXPECTED_SELLER_ID")
+    if not args.offline and expected and str(me.get("id")) != expected:
+        sys.exit(f"Refusing to charge: the token belongs to {me.get('id')}, not {expected}.")
+    if not token.startswith("TEST-"):
+        if "test_user" not in (me.get("tags") or []):
+            sys.exit("Refusing to charge: this is a real account's production token.")
+        if not stored_credential:
             sys.exit(
-                "Refusing to charge: the token is not a TEST- sandbox token. An OAuth token "
-                "of a test seller is accepted only with --allow-oauth-test-token, and only if "
-                "it came from an exchange made with test_token=true (MP_OAUTH_TEST_TOKEN)."
+                "This is a test account's own APP_USR- token, which the Payments API refuses "
+                "(401, cause 7). Use the TEST- credentials of the real seller account: "
+                "Suas integracoes -> application -> Credenciais de teste."
             )
+        print("note: this venue is connected with a test account's APP_USR- token; "
+              "the Payments API is expected to refuse it. Reconnect it with a real account.")
     print(f"application fee: {fee_bps} bps of R$ {args.amount:.2f}")
     if not ({"matrix", "pix"} & args.only):
         print("\nSeller identified; no payment checks selected.")
@@ -263,8 +274,6 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true", help="canned answers, no keys")
     parser.add_argument("--only", default="whoami,matrix,pix",
                         help="comma list of: whoami,matrix,pix (whoami always runs)")
-    parser.add_argument("--allow-oauth-test-token", action="store_true",
-                        help="accept a non-TEST- token of a test_user seller (OAuth test_token=true)")
     parser.add_argument("--amount", type=float, default=24.73, help="reais, default 24.73")
     args = parser.parse_args()
     args.only = set(args.only.split(","))

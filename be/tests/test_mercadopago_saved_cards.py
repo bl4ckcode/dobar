@@ -3,14 +3,16 @@ DPE is faked; Mercado Pago owns the card, we keep brand/last four/expiry + conse
 
 from datetime import datetime, timedelta
 
+import httpx
+
 import pytest
 
 from conftest import test_database
 from app.auth.rbac_models import UserProfile
 from app.bars_and_restaurants.models.relational_models import Bar, Order, UserDocument
 from app.errors import APIError
-from app.payment import routes, venue_accounts
-from app.payment.models import PaymentCard, VenuePaymentAccount
+from app.payment import card_saves, routes, venue_accounts
+from app.payment.models import CardSaveAttempt, PaymentCard, VenuePaymentAccount
 from app.payment.order_payments import charge_order
 from app.payment.schemas import CARD_CONSENT_VERSION
 
@@ -29,10 +31,18 @@ class FakeDPE:
             "brand": "master", "exp_month": 11, "exp_year": 2030, "issuer_id": "24",
         }
         self.charges = []
+        self.listed = {"customer_id": "cust-1", "cards": []}
+        self.list_calls = []
 
     async def mercadopago_save_card(self, credential, token, customer, key, customer_id=None):
         self.saved.append({"credential": credential, "token": token, "customer_id": customer_id})
+        if isinstance(self.save_result, Exception):
+            raise self.save_result
         return self.save_result
+
+    async def mercadopago_list_cards(self, credential, customer_id=None, email=None):
+        self.list_calls.append((customer_id, email))
+        return self.listed
 
     async def mercadopago_delete_card(self, credential, customer_id, card_id):
         self.deleted.append((credential, customer_id, card_id))
@@ -207,3 +217,92 @@ async def test_delete_flags_account_when_seller_authorization_fails(client, auth
     assert (await client.delete(f"/me/cards/{card['id']}", headers=auth_headers)).status_code == 204
     account = await venue_accounts.get_account(test_database, bar_id)
     assert account["status"] == venue_accounts.NEEDS_RECONNECTION
+
+
+async def attempts():
+    return await test_database.fetch_all(CardSaveAttempt.__table__.select())
+
+
+async def lost_save(client, auth_headers, dpe, failure, age=timedelta(minutes=10)):
+    """A save whose outcome never reached us, ``age`` ago. Returns (bar_id, started_at)."""
+    bar_id = await make_venue()
+    dpe.save_result, good = failure, dpe.save_result
+    response = await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)
+    assert response.status_code >= 500
+    dpe.save_result = good
+    started = datetime.utcnow() - age
+    await test_database.execute(CardSaveAttempt.__table__.update().values(started_at=started))
+    return bar_id, started
+
+
+def provider_card(card_id, created):
+    return {"card_id": card_id, "created_at": created.isoformat() + "Z"}
+
+
+TIMEOUT = {"status": "error", "error_code": "GATEWAY_TIMEOUT", "http_status": 504}
+
+
+async def test_settled_saves_leave_no_attempt(client, auth_headers, dpe):
+    bar_id = await make_venue()
+    for _ in range(2):  # the second one finds the card already registered
+        response = await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)
+        assert response.status_code == 201
+    dpe.save_result = {"status": "error", "error_code": "VALIDATION_ERROR", "http_status": 422}
+    assert (await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)).status_code == 422
+    assert await attempts() == []
+
+
+@pytest.mark.parametrize("failure", [TIMEOUT, httpx.ReadTimeout("lost"), {"customer_id": "cust-1"}])
+async def test_lost_save_removes_only_its_unregistered_card(client, auth_headers, dpe, failure, test_user_in_db):
+    bar_id, started = await lost_save(client, auth_headers, dpe, failure)
+    now = datetime.utcnow()
+    await test_database.execute(PaymentCard.__table__.insert().values(
+        user_id=test_user_in_db["id"], card_token=card_saves.card_reference(bar_id, "registered"),
+        last_four="1", brand="visa", exp_month=1, exp_year=2030, created_at=now, updated_at=now))
+    dpe.listed = {"customer_id": "cust-1", "cards": [
+        provider_card("orphan", started + timedelta(seconds=2)),
+        provider_card("registered", started + timedelta(seconds=3)),
+        provider_card("older", started - timedelta(days=3)),
+        provider_card("later", started + timedelta(hours=1)),
+    ]}
+    assert await card_saves.reconcile_card_saves(test_database, dpe) == 1
+    assert dpe.deleted == [("sealed-1", "cust-1", "orphan")]
+    assert dpe.list_calls == [(None, test_user_in_db["email"])]
+    assert await attempts() == []
+
+
+async def test_local_write_failure_is_recoverable(client, auth_headers, dpe, monkeypatch):
+    bar_id = await make_venue()
+
+    async def broken(db, attempt_id):
+        raise RuntimeError("database lost mid-commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(card_saves, "settle", broken)
+        with pytest.raises(Exception):
+            response = await client.post("/me/cards/mercadopago", json=body(bar_id), headers=auth_headers)
+            response.raise_for_status()
+    # The card row rolled back with the attempt's removal.
+    assert (await client.get("/me/cards", headers=auth_headers)).json() == []
+    assert len(await attempts()) == 1
+
+
+async def test_recent_or_retried_save_is_left_alone(client, auth_headers, dpe, test_user_in_db):
+    bar_id, started = await lost_save(client, auth_headers, dpe, TIMEOUT, age=timedelta(minutes=1))
+    dpe.listed["cards"] = [provider_card("orphan", started)]
+    assert await card_saves.reconcile_card_saves(test_database, dpe) == 0
+    await test_database.execute(CardSaveAttempt.__table__.update().values(
+        started_at=datetime.utcnow() - timedelta(minutes=10)))
+    await card_saves.begin(test_database, test_user_in_db["id"], bar_id)  # the customer tries again
+    assert await card_saves.reconcile_card_saves(test_database, dpe) == 0
+    assert dpe.deleted == []
+
+
+async def test_failed_cleanup_is_retried(client, auth_headers, dpe):
+    _, started = await lost_save(client, auth_headers, dpe, TIMEOUT)
+    dpe.listed["cards"] = [provider_card("orphan", started)]
+    dpe.delete_result = {"status": "error", "error_code": "SERVER_UNAVAILABLE", "http_status": 503}
+    assert await card_saves.reconcile_card_saves(test_database, dpe) == 0
+    assert len(await attempts()) == 1
+    dpe.delete_result = {"deleted": True}
+    assert await card_saves.reconcile_card_saves(test_database, dpe) == 1
