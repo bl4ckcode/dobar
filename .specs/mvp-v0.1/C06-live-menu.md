@@ -55,9 +55,9 @@ Reviewed at PR #5 (`taiga_sessions_task_5`, head `e7bbd6fe`), assessed as merged
 
 1. **Visibility (AC01, D3):** no read route filters `menus.is_active`, and the app doesn't filter either. Customers see inactive menus. Unavailable items are hidden only when the caller passes `available_only`.
 2. **Live updates (AC02, AC03): not implemented.**
-   - [realtime_updates.py](../../be/app/bars_and_restaurants/services/realtime_updates.py) only streams order changes.
+   - [connection_manager.py](../../be/app/bars_and_restaurants/services/connection_manager.py) only streams order updates.
    - No menu mutation publishes an event.
-   - The backend has no menu WebSocket route. Only orders have one: `/ws/orders`, `/ws/bar/{bar_id}/orders` and `/ws/orders/{order_id}/status`.
+   - The backend has no menu WebSocket route. Only orders have one: `/ws/bar/{bar_id}/orders` and `/ws/orders/{order_id}/status`.
    - [menu_network_socket_service.dart](../../fe/lib/features/menus/data/datasource/menu_network_socket_service.dart) connects to `"$barId/menus"`, which does not exist.
 3. **Promotional price and groups (AC01):** `menu_items.promotional_price` exists in the database but in none of the API schemas, so it can't be read or written. There are no subcategories or item groups (only a flat `category`) and no stock quantity (only the `available` flag).
 4. **Availability by floor staff (D4):** toggling availability requires `menu:edit`, so cashiers and staff can't mark an item sold out.
@@ -69,7 +69,6 @@ Observed source references:
 - [fe/lib/features/menus/presentation/bloc/menus_bloc.dart](../../fe/lib/features/menus/presentation/bloc/menus_bloc.dart)
 - [fe/lib/features/menus/data/datasource/menu_network_socket_service.dart](../../fe/lib/features/menus/data/datasource/menu_network_socket_service.dart)
 - [be/app/bars_and_restaurants/routes/menus.py](../../be/app/bars_and_restaurants/routes/menus.py)
-- [be/app/bars_and_restaurants/services/realtime_updates.py](../../be/app/bars_and_restaurants/services/realtime_updates.py)
 - [be/app/bars_and_restaurants/services/connection_manager.py](../../be/app/bars_and_restaurants/services/connection_manager.py)
 - [be/app/bars_and_restaurants/models/relational_models.py](../../be/app/bars_and_restaurants/models/relational_models.py) (`MenuItem.promotional_price`)
 

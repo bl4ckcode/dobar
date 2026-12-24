@@ -33,7 +33,7 @@ Observed source references (inspection only; no runtime or E2E validation):
 - [dpe/dobar_payment/core/webhooks.py](../../dpe/dobar_payment/core/webhooks.py)
 - [dpe/dobar_payment/core/state_machine.py](../../dpe/dobar_payment/core/state_machine.py)
 - [dpe/dobar_payment/api/middleware.py](../../dpe/dobar_payment/api/middleware.py)
-- [be/app/bars_and_restaurants/services/realtime_updates.py](../../be/app/bars_and_restaurants/services/realtime_updates.py)
+- [be/app/bars_and_restaurants/services/connection_manager.py](../../be/app/bars_and_restaurants/services/connection_manager.py)
 
 ## Contracts and compatibility
 

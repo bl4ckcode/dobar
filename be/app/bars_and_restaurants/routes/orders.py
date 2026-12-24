@@ -1,11 +1,10 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, status, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, status, Query, BackgroundTasks
 from sqlalchemy import and_, or_, desc
 from typing import Optional, List
 from datetime import datetime, timezone
 
 from app.errors import APIError
 from app.order_queue import OrderQueue
-from ..services.realtime_updates import stream_order_changes
 from ..services.order_expiry import LIVE_ORDER_LOOKBACK, WEEKDAYS, order_expiry_utc
 from ..services.order_status import (
     fetch_order,
@@ -34,15 +33,6 @@ from app.advertising.services.campaign_service import CampaignService
 
 orders_router = APIRouter(prefix="/orders", tags=["Orders"])
 bar_orders_router = APIRouter(prefix="/bars/{bar_id}/orders", tags=["Bar Orders"])
-
-@orders_router.websocket("/ws/orders")
-async def orders_websocket(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        async for change in stream_order_changes():
-            await websocket.send_text(change)
-    except WebSocketDisconnect:
-        print("Client disconnected")
 
 @orders_router.post("/", response_model=OrderSchema)
 async def create_order(
