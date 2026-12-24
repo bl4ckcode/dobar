@@ -1175,7 +1175,12 @@ class MercadoPagoRoutes:
         if not gateway.verify_webhook(
             headers.get("x-signature"), headers.get("x-request-id"), data_id
         ):
-            logger.warning("[%s] Mercado Pago webhook signature rejected", request_id)
+            logger.warning(
+                "[%s] Mercado Pago webhook signature rejected: %s request_id_header=%s",
+                request_id,
+                "does not match" if headers.get("x-signature") else "header missing",
+                "yes" if headers.get("x-request-id") else "no",
+            )
             return (
                 ErrorResponse(
                     error_code="UNAUTHORIZED",

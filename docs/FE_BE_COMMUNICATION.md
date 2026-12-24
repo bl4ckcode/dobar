@@ -1,6 +1,6 @@
 # Frontend ↔ backend communication
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 Rolling handoff: one latest update per sender. Git and Linear own history. Implementation and local checks do not establish deployment, provider or native-device E2E acceptance.
 

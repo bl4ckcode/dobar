@@ -289,13 +289,12 @@ def test_webhook_signature():
     ts = "1765720000000"
     v1 = _signature("whsec", "123456", "req-1", ts)
     header = f"ts={ts},v1={v1}"
-    now = int(ts) / 1000
-    assert verify_webhook_signature("whsec", header, "req-1", "123456", now=now)
-    assert not verify_webhook_signature("other", header, "req-1", "123456", now=now)
-    assert not verify_webhook_signature("whsec", header, "req-2", "123456", now=now)
-    assert not verify_webhook_signature("whsec", header, "req-1", "123456", now=now + 3600)
-    assert not verify_webhook_signature("whsec", None, "req-1", "123456", now=now)
-    assert not verify_webhook_signature("", header, "req-1", "123456", now=now)
+    assert verify_webhook_signature("whsec", header, "req-1", "123456")
+    assert not verify_webhook_signature("other", header, "req-1", "123456")
+    assert not verify_webhook_signature("whsec", header, "req-2", "123456")
+    assert not verify_webhook_signature("whsec", f"ts=1765720000001,v1={v1}", "req-1", "123456")
+    assert not verify_webhook_signature("whsec", None, "req-1", "123456")
+    assert not verify_webhook_signature("", header, "req-1", "123456")
 
 
 async def test_save_card_reuses_customer_found_by_email():
@@ -444,5 +443,5 @@ async def test_unknown_saved_customer_asks_for_the_card_again():
                         "customer_id": "cus-1"},
         seller_credential=sealed(gateway),
     )
-    assert result["error_code"] == "VALIDATION_ERROR"
+    assert result["status"] == "error" and result["error_code"] == "VALIDATION_ERROR"
     assert "enter the card again" in result["message"]

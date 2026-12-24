@@ -19,6 +19,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from sqlalchemy import String, cast, select
+
 from app.auth.rbac_models import BarRole, BarStaff
 from app.errors import APIError, ErrorCode
 
@@ -242,15 +244,31 @@ async def _store_credential(
 
 
 async def has_pending_payments(db, bar_id: int) -> bool:
-    """Payments taken for this venue that may still be settled by a notification."""
+    """Payments that may still settle at the current seller: known pending ones, and
+    charges whose outcome never reached us (the retry or notification needs that seller)."""
     from app.bars_and_restaurants.models.relational_models import Order
+    from .models import IdempotencyKey
+    from .order_payments import attempt_failed
 
     row = await db.fetch_one(Order.__table__.select().where(
         Order.bar_id == bar_id, Order.payment_status == "pending",
         Order.payment_id.isnot(None),
         Order.updated_at > _now() - PENDING_PAYMENT_WINDOW,
     ).limit(1))
-    return row is not None
+    if row is not None:
+        return True
+    attempts = await db.fetch_all(select(IdempotencyKey.response_body).select_from(
+        IdempotencyKey.__table__.join(Order.__table__, IdempotencyKey.request_path
+            == cast("/payments/v2/charge/", String) + cast(Order.id, String))
+    ).where(
+        Order.bar_id == bar_id, Order.payment_status != "paid",
+        IdempotencyKey.created_at > _now() - PENDING_PAYMENT_WINDOW,
+    ))
+    for attempt in attempts:
+        result = (attempt["response_body"] or {}).get("result") or {}
+        if not result or (result.get("status") == "error" and not attempt_failed(result)):
+            return True
+    return False
 
 
 async def disconnect(db, bar_id: int) -> None:
@@ -299,25 +317,31 @@ async def mark_needs_reconnection(db, bar_id: int, error_code: str, credential: 
 # ------------------------------------------------------------------ credentials
 
 
+def _same_seller_credential(current, account) -> Optional[str]:
+    """The credential now in place, unless the venue moved to another seller: callers
+    chose their customer and card for the seller in ``account``."""
+    if current and current["status"] == CONNECTED \
+            and current["seller_user_id"] == account["seller_user_id"]:
+        return current["sealed_credential"]
+    return None
+
+
 async def _refresh(db, dpe, account) -> Optional[str]:
-    """Refresh a due credential. Returns a usable credential or None."""
+    """Refresh a due credential. Returns a usable credential of the same seller or None."""
     used = account["sealed_credential"]
     result = await dpe.mercadopago_refresh(used)
     if result.get("status") != "error" and result.get("seller_credential"):
         if await _store_credential(db, account["bar_id"], result, replacing=used):
             return result["seller_credential"]
         # Superseded (disconnect, reconnect or a concurrent refresh) while in flight.
-        current = await get_account(db, account["bar_id"])
-        if current and current["status"] == CONNECTED:
-            return current["sealed_credential"]
-        return None
+        return _same_seller_credential(await get_account(db, account["bar_id"]), account)
     code = result.get("error_code") or "UNKNOWN"
     if code in SELLER_ERRORS:
         # Refresh tokens rotate: a concurrent refresh may already have replaced
         # this one, in which case its result is the one to use.
         current = await get_account(db, account["bar_id"])
         if current and current["status"] == CONNECTED and current["sealed_credential"] not in (None, used):
-            return current["sealed_credential"]
+            return _same_seller_credential(current, account)
         await mark_needs_reconnection(db, account["bar_id"], code, used)
         return None
     logger.warning("Mercado Pago refresh for bar %s deferred (%s)", account["bar_id"], code)

@@ -211,8 +211,8 @@ def test_refund_requires_seller_credential(client, gateway, provider):
 # ------------------------------------------------------------------- webhooks
 
 
-def signed_headers(data_id, request_id="req-1", secret=WEBHOOK_SECRET):
-    ts = str(int(time.time() * 1000))
+def signed_headers(data_id, request_id="req-1", secret=WEBHOOK_SECRET, ts=None):
+    ts = ts or str(int(time.time() * 1000))
     manifest = f"id:{data_id};request-id:{request_id};ts:{ts};"
     v1 = hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
     return {"x-signature": f"ts={ts},v1={v1}", "x-request-id": request_id}
@@ -287,6 +287,16 @@ def test_webhook_rejects_bad_signature(client, gateway, provider, backend, heade
     assert response.status_code == 401
     get.assert_not_called()
     post.assert_not_called()
+
+
+@pytest.mark.parametrize("unit, age", [(1000, 20 * 3600), (1, 0)])
+def test_webhook_accepts_late_retries_and_either_timestamp_unit(
+    client, gateway, provider, backend, unit, age
+):
+    charge = paid_payment(client, gateway, provider)
+    ts = str(int((time.time() - age) * unit))
+    response = notify(client, charge["gateway_id"], signed_headers(charge["gateway_id"], ts=ts))
+    assert response.status_code == 200 and response.json() == {"status": "processed"}
 
 
 def test_webhook_ignores_pending_payment(client, gateway, provider, backend):

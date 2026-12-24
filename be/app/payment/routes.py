@@ -853,7 +853,7 @@ def _card_payload(card, bar_name=None, seller_id=None):
     """``seller_id``: the Mercado Pago seller the card's venue is connected to now."""
     provider = card["provider"] or "pagarme"
     if provider == venue_accounts.PROVIDER:
-        usable = card["provider_seller_id"] == seller_id
+        usable = seller_id is not None and card["provider_seller_id"] == seller_id
     else:
         usable = (card["card_token"] or "").startswith("card_")
     return {**card, "is_default": bool(card["is_default"]), "is_usable": bool(usable),
@@ -917,8 +917,14 @@ async def add_mercadopago_card(
             if existing:
                 if existing["user_id"] != current_user.id:
                     raise APIError.conflict("Card already added")
+                # This seller just confirmed it holds the card: repair an unknown or older owner.
+                await database.execute(PaymentCard.__table__.update().where(
+                    PaymentCard.id == existing["id"]).values(
+                    provider_seller_id=seller_id, provider_customer_id=result["customer_id"],
+                    updated_at=now))
                 await card_saves.settle(database, attempt_id)
-                return _card_payload(existing, seller_id=seller_id)
+                return _card_payload(
+                    {**existing, "provider_seller_id": seller_id, "updated_at": now}, seller_id=seller_id)
             card_id = await database.execute(PaymentCard.__table__.insert().values(
                 user_id=current_user.id, card_token=reference, last_four=result["last_four"],
                 brand=result["brand"], exp_month=result.get("exp_month") or 1,
@@ -970,8 +976,10 @@ async def delete_card(
     if existing["provider"] == venue_accounts.PROVIDER:
         dpe = get_dpe_client()
         account = await venue_accounts.connected_account(database, existing["bar_id"])
-        if account and account["seller_user_id"] != existing["provider_seller_id"]:
-            account = None  # held by an earlier seller, which this credential cannot reach
+        # Known to be held by an earlier seller, which this credential cannot reach. With
+        # an unknown seller the provider is still asked: it answers "not found" if not its own.
+        if account and existing["provider_seller_id"] not in (None, account["seller_user_id"]):
+            account = None
         credential = await venue_accounts.usable_credential(database, dpe, account) if account else None
         if credential and existing["provider_customer_id"] and existing["provider_card_id"]:
             try:
