@@ -31,6 +31,8 @@ class PaymentCard(Base):
     # there); rows without a provider are legacy Pagar.me cards.
     provider = Column(String(20), nullable=True, default="pagarme", server_default="pagarme")
     bar_id = Column(Integer, ForeignKey("bars.id", ondelete="CASCADE"), index=True, nullable=True)
+    # The seller whose account holds the card: the venue may later connect another one.
+    provider_seller_id = Column(String(40), nullable=True)
     provider_customer_id = Column(String(64), nullable=True)
     provider_card_id = Column(String(64), nullable=True)
     issuer_id = Column(String(40), nullable=True)

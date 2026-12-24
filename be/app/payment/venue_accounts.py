@@ -108,6 +108,13 @@ async def connected_account(db, bar_id: int):
     return None
 
 
+async def sellers_by_bar(db, bar_ids) -> dict:
+    """Mercado Pago seller each venue is (or was last) connected to."""
+    rows = await db.fetch_all(_table().select().where(
+        VenuePaymentAccount.provider == PROVIDER, VenuePaymentAccount.bar_id.in_(bar_ids)))
+    return {row["bar_id"]: row["seller_user_id"] for row in rows}
+
+
 async def account_status(db, bar_id: int) -> dict:
     account = await get_account(db, bar_id)
     status = account["status"] if account else NOT_CONNECTED

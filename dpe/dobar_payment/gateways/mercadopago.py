@@ -568,7 +568,13 @@ class MercadoPagoGateway(PaymentGateway):
                 payer_kind,
                 "yes" if fee_cents else "no",
             )
-            return self._provider_error(response)
+            error = self._provider_error(response)
+            if response.status_code == 404 and payer_kind == "saved_customer":
+                return self._error(
+                    "Saved card is no longer available; enter the card again",
+                    error_code="VALIDATION_ERROR",
+                )
+            return error
         result = self._normalize_payment(response.json(), method)
         result["application_fee_cents"] = fee_cents
         return result

@@ -96,6 +96,11 @@ async def _mercadopago_card(db, user_id, method, bar_id):
             raise APIError.validation_error(
                 "This card is not saved for this venue",
                 details={"payment_method_id": ["Enter the card details again"]})
+        account = await venue_accounts.get_account(db, saved["bar_id"])
+        if account and account["seller_user_id"] != saved["provider_seller_id"]:
+            raise APIError.validation_error(
+                "This card was saved with the venue's previous payment account",
+                details={"payment_method_id": ["Enter the card details again"]})
         provider_method_id = provider_method_id or saved["brand"]
     if not isinstance(token, str) or not isinstance(provider_method_id, str):
         raise APIError.validation_error("A fresh Mercado Pago card token is required")
@@ -163,16 +168,18 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
     try:
         method = await resolve_payment_method(db, user_id, method, bar_id=order_row["bar_id"])
     except APIError as exc:
-        if exc.status_code != 404 or not method.get("payment_method_id"):
+        if exc.status_code not in (404, 422) or not method.get("payment_method_id"):
             raise
-        # The saved card was removed after a completed charge: replay the recorded
-        # result for the identical request instead of reporting the card missing.
+        # The saved card was removed, or the venue changed accounts, after a completed
+        # charge: replay the recorded result for the identical request instead of
+        # reporting the card missing or unusable.
         cached = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == key))
         body = (cached["response_body"] if cached else None) or {}
         previous = body.get("result") or {}
         if body.get("request_hash") != request_hash or not previous \
                 or previous.get("http_status", 200) >= 500 \
-                or previous.get("error_code") in venue_accounts.SELLER_ERRORS:
+                or previous.get("error_code") in venue_accounts.SELLER_ERRORS \
+                or (exc.status_code == 422 and previous.get("status") == "error"):
             raise
         raise_payment_error(previous)
         result = dict(previous)

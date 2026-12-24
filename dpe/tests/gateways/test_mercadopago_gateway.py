@@ -433,3 +433,16 @@ async def test_refused_charge_logs_the_accounts_involved(
     assert result["error_code"] == "VALIDATION_ERROR"
     assert expected in caplog.text
     assert email not in caplog.text and f"{token} " not in caplog.text.replace(expected, "")
+
+
+async def test_unknown_saved_customer_asks_for_the_card_again():
+    missing = {"error": "not_found", "cause": [{"code": 2002}]}
+    gateway, _ = make_gateway([httpx.Response(404, json=missing)])
+    result = await gateway.create_charge(
+        amount=10.0, currency="BRL", customer=CUSTOMER, idempotency_key="k",
+        payment_method={"type": "card", "token": "tok", "payment_method_id": "master",
+                        "customer_id": "cus-1"},
+        seller_credential=sealed(gateway),
+    )
+    assert result["error_code"] == "VALIDATION_ERROR"
+    assert "enter the card again" in result["message"]
