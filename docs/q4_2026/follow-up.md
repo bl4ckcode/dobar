@@ -21,19 +21,8 @@ This task does not require a menu provider or live credentials. Real-time propag
 
 **Spec:** [C11: Customer order tracking](../../.specs/mvp-v0.1/C11-order-tracking.md), especially authenticated order visibility.
 
-**Concrete starting point:** [orders.py](../../be/app/bars_and_restaurants/routes/orders.py#L38) exposes a WebSocket without an authentication check. Its [change-stream service](../../be/app/bars_and_restaurants/services/realtime_updates.py#L4) watches the MongoDB orders collection with an empty filter and forwards changes. The separate order-specific tracker already checks the customer’s ownership, but this legacy stream needs its own compatibility and access review.
+**Resolved by removal (2026-12-24):** `/orders/ws/orders` accepted any client and forwarded every change in the MongoDB `orders` collection. The route and its change-stream service were deleted instead of secured: no client in this repository connects to it and no backend code writes to that collection. A [test](../../be/tests/test_logging_redaction.py) requires every WebSocket route to take a token.
 
-**Task:** Prevent unauthorized or cross-customer order data from reaching subscribers of the legacy stream, while preserving an explicit migration path for legitimate existing clients.
-
-The agent can work through:
-
-1. Trace the actual WebSocket path, payloads and known callers before changing it.
-2. Define who may subscribe and which order or venue each subscriber may observe.
-3. Authenticate before streaming and enforce ownership or venue permission server-side.
-4. Filter the change stream and avoid exposing unrelated document data.
-5. Handle invalid tokens, disconnects and database-stream failures without leaking details.
-6. Test multiple users and venues with a mocked change stream, including attempts to subscribe to another user’s orders.
-
-The agent should document any client migration needed rather than silently removing the endpoint. Mocked stream tests can validate filtering logic; real MongoDB change-stream behavior and device reconnects would still need separate verification.
+**Client migration:** a client outside this repository that used it must move to `/ws/orders/{order_id}/status` (customer, own order) or `/ws/bar/{bar_id}/orders` (venue), both with `?token=`.
 
 For either task, the filtered backend currently includes the shared test fixture but not the original menu or order-tracking test suites. The sandbox agent can create focused tests, or you can review and include sanitized copies of relevant quarantined tests.
