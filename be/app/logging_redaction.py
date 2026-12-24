@@ -13,6 +13,23 @@ class InvitationAccessLogFilter(logging.Filter):
         return True
 
 
+class WebSocketQueryRedactionFilter(logging.Filter):
+    """Drop query strings from uvicorn's WebSocket handshake lines.
+
+    Order-status sockets carry the user's access token as ``?token=``, and uvicorn
+    logs the full URL (``'%s - "WebSocket %s" [accepted]'``, `` 403`` or `` %d``) on
+    ``uvicorn.error``, not on the access log.
+    """
+
+    def filter(self, record):
+        if '"WebSocket %s"' in str(record.msg) and isinstance(record.args, tuple) \
+                and len(record.args) >= 2:
+            path, separator, _ = str(record.args[1]).partition("?")
+            if separator:
+                record.args = (record.args[0], path + "?[REDACTED]", *record.args[2:])
+        return True
+
+
 # Format used by every ``databases`` backend for its DEBUG query log.
 _DATABASES_QUERY_LOG_FORMAT = "Query: %s Args: %s"
 
@@ -57,12 +74,14 @@ def _install(logger_name, filter_cls):
 
 
 def configure_invitation_log_redaction():
-    """Keep invitation codes and contact details out of logs.
+    """Keep invitation codes, contact details and access tokens out of logs.
 
     * uvicorn access log: query strings of invitation endpoints.
+    * uvicorn WebSocket handshake lines: query strings (access tokens).
     * ``databases`` / ``aiosqlite`` DEBUG query logs: bound values.
     """
     _install('uvicorn.access', InvitationAccessLogFilter)
+    _install('uvicorn.error', WebSocketQueryRedactionFilter)
     _install('databases', DatabaseQueryArgsRedactionFilter)
     _install('aiosqlite', AiosqliteStatementRedactionFilter)
 
