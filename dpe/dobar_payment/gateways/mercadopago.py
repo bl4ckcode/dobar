@@ -552,12 +552,21 @@ class MercadoPagoGateway(PaymentGateway):
             _logger.error("Mercado Pago charge transport failed (%s)", type(exc).__name__)
             return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
         if response.status_code >= 400:
-            # Which kinds of accounts were paired explains 2034; no token or email is logged.
-            payer_email = str(body["payer"].get("email") or "").lower()
+            # Which accounts were paired explains 2034; no token or email is logged.
+            payer = body["payer"]
+            if payer.get("type") == "customer":
+                payer_kind = "saved_customer"
+            elif str(payer.get("email") or "").lower().endswith("@testuser.com"):
+                payer_kind = "test_buyer"
+            else:
+                payer_kind = "other"
+            seller_id = self.open_credential(kwargs.get("seller_credential")).get("user_id")
             _logger.warning(
-                "Mercado Pago charge refused: seller_token=%s payer=%s",
+                "Mercado Pago charge refused: seller=%s seller_token=%s payer=%s application_fee=%s",
+                seller_id if str(seller_id).isdigit() else "-",
                 "TEST" if token.startswith("TEST-") else "APP_USR",
-                "test_buyer" if payer_email.endswith("@testuser.com") else "other",
+                payer_kind,
+                "yes" if fee_cents else "no",
             )
             return self._provider_error(response)
         result = self._normalize_payment(response.json(), method)
