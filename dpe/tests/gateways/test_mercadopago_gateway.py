@@ -353,6 +353,20 @@ async def test_save_card_provider_rejection_is_validation_error():
     assert result["error_code"] == "VALIDATION_ERROR"
 
 
+async def test_save_card_rejection_logs_the_refused_call_without_ids(caplog):
+    gateway, _ = make_gateway([httpx.Response(400, json={"cause": [{"code": "150"}]})])
+    await gateway.save_card(
+        "tok-3",
+        customer=CUSTOMER,
+        idempotency_key="save-3",
+        seller_credential=sealed(gateway),
+        customer_id="cust-9",
+    )
+    assert "operation=POST /v1/customers/{id}/cards status=400" in caplog.text
+    assert "causes=150" in caplog.text
+    assert "cust-9" not in caplog.text
+
+
 async def test_delete_card_treats_missing_card_as_deleted():
     gateway, rec = make_gateway([httpx.Response(404, json={})])
     result = await gateway.delete_card("cust-9", "card-1", seller_credential=sealed(gateway))
