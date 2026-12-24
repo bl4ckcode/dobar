@@ -406,3 +406,30 @@ async def test_list_cards_without_a_customer_is_empty():
     result = await gateway.list_cards(
         customer={"email": "ana@example.com"}, seller_credential=sealed(gateway))
     assert result == {"success": True, "customer_id": None, "cards": []}
+
+
+@pytest.mark.parametrize(
+    "token, card, email, fee, expected",
+    [
+        ("TEST-seller", {}, "buyer_1@testuser.com", 0,
+         "seller=998877 seller_token=TEST payer=other application_fee=no"),
+        ("APP_USR-seller", {}, "buyer_1@testuser.com", 100,
+         "seller=998877 seller_token=APP_USR payer=test_buyer application_fee=yes"),
+        ("TEST-seller", {"customer_id": "cus-1"}, "ana@example.com", 0,
+         "seller=998877 seller_token=TEST payer=saved_customer application_fee=no"),
+    ],
+)
+async def test_refused_charge_logs_the_accounts_involved(
+    caplog, token, card, email, fee, expected
+):
+    refusal = {"error": "bad_request", "cause": [{"code": 2034}]}
+    gateway, _ = make_gateway([httpx.Response(400, json=refusal)])
+    result = await gateway.create_charge(
+        amount=10.0, currency="BRL", customer={**CUSTOMER, "email": email},
+        payment_method={"type": "card", "token": "tok", "payment_method_id": "master", **card},
+        idempotency_key="k", application_fee_cents=fee,
+        seller_credential=sealed(gateway, access_token=token, user_id=998877),
+    )
+    assert result["error_code"] == "VALIDATION_ERROR"
+    assert expected in caplog.text
+    assert email not in caplog.text and f"{token} " not in caplog.text.replace(expected, "")
