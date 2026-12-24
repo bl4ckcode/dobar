@@ -16,8 +16,7 @@ Steps:
               bare       both changes
   pix       one Pix payment with the app's payer data
   save-card saves each of SAVE_CARDS through MercadoPagoGateway.save_card, printing every
-            call, then deletes them (the sandbox customer stays). A refused card is retried
-            with its method and issuer named. Opt-in: --only save-card
+            call, then deletes them (the sandbox customer stays). Opt-in: --only save-card
 
 Credentials (env, never printed):
   MP_SELLER_ACCESS_TOKEN   TEST-... access token of a real (production) seller account: its
@@ -64,10 +63,9 @@ from dobar_payment.gateways.mercadopago import API_BASE, MercadoPagoGateway  # n
 
 # Mercado Pago's Brazil test Mastercard; the holder name picks the outcome (APRO = approved).
 TEST_CARD = {"number": "5031433215406351", "cvv": "123", "holder": "APRO"}
-# Cards tried by save-card: the ones in Mercado Pago's current Brazil guide, then the older
-# one above. A card can be accepted for payment and still be refused for saving (132).
-SAVE_CARDS = [("master-3311", "5480832801033311"), ("visa-5682", "4235647728025682"),
-              ("master-6351", TEST_CARD["number"])]
+# Cards save-card uses, from Mercado Pago's current Brazil guide. The older one above can
+# pay but not be saved: 132 "payment method not available for this card" (2026-12-24).
+SAVE_CARDS = [("master-3311", "5480832801033311"), ("visa-5682", "4235647728025682")]
 # The CPF Mercado Pago's test guides use for Brazilian test buyers.
 TEST_CPF = "12345678909"
 # The homologation test buyer (user 3946426854), whose address the app sends. A payment names
@@ -278,22 +276,6 @@ class Smoke:
               f"(method={card['payment_method_id']} issuer={card['issuer_id']})\n    {outcome}")
         if ok:
             await self.remove_card(customer_id, result["card_id"])
-            return
-        # Not what production sends: does naming the method and issuer change the answer?
-        try:
-            card = await self.card_token(number, (11, 2030))
-        except RuntimeError as exc:
-            print(f"    with method and issuer: {exc}")
-            return
-        body = {k: v for k, v in card.items() if v}
-        async with self._client() as client:
-            response = await client.post(
-                f"/v1/customers/{customer_id}/cards", json=body,
-                headers={"Authorization": f"Bearer {self.seller_token}",
-                         "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
-        print(f"    with method and issuer: {self.recorder.calls[-1]}")
-        if response.status_code < 400:
-            await self.remove_card(customer_id, str(response.json()["id"]))
 
     async def remove_card(self, customer_id: str, card_id: str) -> None:
         removed = await self.gateway.delete_card(
