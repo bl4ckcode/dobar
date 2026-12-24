@@ -43,3 +43,13 @@ def test_filter_is_installed_once():
     configure_invitation_log_redaction()
     filters = logging.getLogger("uvicorn.error").filters
     assert sum(isinstance(f, WebSocketQueryRedactionFilter) for f in filters) == 1
+
+
+def test_every_order_socket_requires_a_token():
+    from app.main import app
+
+    sockets = {r.path: r for r in app.routes if type(r).__name__ == "APIWebSocketRoute"}
+    assert "/orders/ws/orders" not in sockets  # streamed every order change without a login
+    assert "/ws/orders/{order_id}/status" in sockets
+    for path, route in sockets.items():
+        assert "token" in {p.name for p in route.dependant.query_params}, path
