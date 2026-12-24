@@ -7,7 +7,6 @@ from app.logging_redaction import WebSocketQueryRedactionFilter, configure_invit
 CLIENT = ("172.16.0.1", 5000)
 
 
-# uvicorn's three handshake lines: accepted, closed before accept, custom response.
 @pytest.mark.parametrize("message, extra, ending", [
     ('%s - "WebSocket %s" [accepted]', (), "[accepted]"),
     ('%s - "WebSocket %s" 403', (), "403"),
@@ -49,7 +48,7 @@ def test_every_order_socket_requires_a_token():
     from app.main import app
 
     sockets = {r.path: r for r in app.routes if type(r).__name__ == "APIWebSocketRoute"}
-    assert "/orders/ws/orders" not in sockets  # streamed every order change without a login
+    assert "/orders/ws/orders" not in sockets
     assert "/ws/orders/{order_id}/status" in sockets
     for path, route in sockets.items():
         assert "token" in {p.name for p in route.dependant.query_params}, path

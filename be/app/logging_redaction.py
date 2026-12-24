@@ -14,13 +14,6 @@ class InvitationAccessLogFilter(logging.Filter):
 
 
 class WebSocketQueryRedactionFilter(logging.Filter):
-    """Drop query strings from uvicorn's WebSocket handshake lines.
-
-    Order-status sockets carry the user's access token as ``?token=``, and uvicorn
-    logs the full URL (``'%s - "WebSocket %s" [accepted]'``, `` 403`` or `` %d``) on
-    ``uvicorn.error``, not on the access log.
-    """
-
     def filter(self, record):
         if '"WebSocket %s"' in str(record.msg) and isinstance(record.args, tuple) \
                 and len(record.args) >= 2:
@@ -74,10 +67,9 @@ def _install(logger_name, filter_cls):
 
 
 def configure_invitation_log_redaction():
-    """Keep invitation codes, contact details and access tokens out of logs.
+    """Keep invitation codes and contact details out of logs.
 
     * uvicorn access log: query strings of invitation endpoints.
-    * uvicorn WebSocket handshake lines: query strings (access tokens).
     * ``databases`` / ``aiosqlite`` DEBUG query logs: bound values.
     """
     _install('uvicorn.access', InvitationAccessLogFilter)
