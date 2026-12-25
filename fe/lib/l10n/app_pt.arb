@@ -678,6 +678,7 @@
   "business_marketing": "Marketing",
   "business_subscription_hint": "Assinatura",
   "payment_pix_timeout": "Pagamento PIX excedeu o tempo limite. Tente novamente.",
+  "payment_unconfirmed": "Não conseguimos confirmar seu pagamento. Confira seus pedidos antes de pagar novamente.",
   "payment_loading_profile": "Carregando perfil...",
   "payment_user_session_lost": "Sessão perdida. Faça login novamente.",
   "checkout_cpf_title": "Complete seu Perfil",

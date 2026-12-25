@@ -769,6 +769,7 @@
   "business_marketing": "Marketing",
   "business_subscription_hint": "Subscription",
   "payment_pix_timeout": "PIX payment timed out. Please try again.",
+  "payment_unconfirmed": "We couldn't confirm your payment. Check your orders before paying again.",
   "payment_loading_profile": "Loading profile...",
   "payment_user_session_lost": "User session lost. Please log in again.",
   "checkout_cpf_title": "Complete your Profile",

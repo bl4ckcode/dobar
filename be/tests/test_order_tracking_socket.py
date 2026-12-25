@@ -63,9 +63,10 @@ async def test_status_updates_reach_the_open_socket(tracking):
 @pytest.mark.asyncio
 async def test_unexpected_failure_is_logged_without_leaking_details(tracking, caplog):
     socket, fetch = tracking
-    fetch.side_effect = RuntimeError("database detail")
+    fetch.side_effect = RuntimeError("customer@example.com secret.jwt")
     with caplog.at_level(logging.ERROR):
         await sockets.websocket_order_status_tracking(socket, 1406, token="secret.jwt")
     socket.close.assert_awaited_once_with(code=1011, reason="Internal error")
-    assert "order 1406" in caplog.text
+    assert "order 1406: RuntimeError at " in caplog.text
+    assert "customer@example.com" not in caplog.text
     assert "secret.jwt" not in caplog.text

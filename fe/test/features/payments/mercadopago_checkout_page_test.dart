@@ -293,7 +293,7 @@ class _Checkout {
   /// Pays with Pix; the charge stays pending and [polls] counts status checks.
   Future<void> payWithPix({
     required DateTime expiresAt,
-    bool failPolls = false,
+    bool Function(int poll)? failPoll,
   }) async {
     when(() => usecase.initiatePixPayment(any())).thenAnswer(
       (_) async => Right(
@@ -308,7 +308,9 @@ class _Checkout {
     );
     when(() => usecase.checkPaymentStatus(any())).thenAnswer((_) async {
       polls++;
-      if (failPolls) return const Left(ServerFailure('offline', 503));
+      if (failPoll?.call(polls) ?? false) {
+        return const Left(ServerFailure('offline', 503));
+      }
       return Right(
         Transaction.fromJson({
           'payment_id': 'pay_pix',
@@ -475,7 +477,7 @@ void main() {
     await page.open();
     await page.payWithPix(
       expiresAt: DateTime.now().add(const Duration(minutes: 30)),
-      failPolls: true,
+      failPoll: (poll) => poll % 10 != 0,
     );
     await page.wait(150);
 
@@ -485,13 +487,32 @@ void main() {
     await page.wait(2);
   });
 
+  testWidgets('checks that keep failing end without inviting a new payment', (
+    tester,
+  ) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    await page.open();
+    await page.payWithPix(
+      expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+      failPoll: (poll) => poll > 1,
+    );
+    await page.wait(34);
+
+    expect(find.byType(PixPaymentModal), findsNothing);
+    expect(find.textContaining("couldn't confirm"), findsOneWidget);
+    expect(find.textContaining('timed out'), findsNothing);
+    await page.wait(20);
+    expect(page.polls, 11);
+  });
+
   testWidgets('an expired Pix closes the QR and stops checking', (
     tester,
   ) async {
     final page = _Checkout(tester, realPaymentBloc: true);
     await page.open();
     await page.payWithPix(expiresAt: DateTime.now());
-    await page.wait(5);
+    await page.wait(4);
+    expect(find.textContaining('timed out'), findsOneWidget);
     final afterExpiry = page.polls;
     await page.wait(20);
 

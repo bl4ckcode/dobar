@@ -6,6 +6,7 @@ from jose import jwt, JWTError
 import os
 import asyncio
 import logging
+import traceback
 from contextlib import suppress
 from typing import Dict, Set, Optional
 
@@ -546,8 +547,12 @@ async def websocket_order_status_tracking(
                 
     except WebSocketDisconnect:
         pass
-    except Exception:
-        logger.exception("Order tracking socket failed for order %s", order_id)
+    except Exception as exc:
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        logger.error(
+            "Order tracking socket failed for order %s: %s at %s:%s",
+            order_id, type(exc).__name__, frame.name, frame.lineno,
+        )
         with suppress(Exception):
             await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Internal error")
     finally:

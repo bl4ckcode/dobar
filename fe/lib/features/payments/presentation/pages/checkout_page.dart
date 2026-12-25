@@ -101,12 +101,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
   PixPaymentResponse? _currentPixPayment;
   int? _currentPixOrderId;
 
-  /// The last Pix charge shown. Its polling belongs to the QR modal, so closing
-  /// the modal must not restart it as if it were a pending card charge.
-  String? _pixPaymentId;
-
   static const _pollInterval = Duration(seconds: 3);
   static const _quickPolls = 30;
+
+  /// Checks that may fail in a row before the page stops waiting.
+  static const _maxFailedChecks = 10;
 
   /// How this venue takes payments (spec M01). Pagar.me until it loads.
   CheckoutPaymentConfig _paymentConfig = CheckoutPaymentConfig.pagarme;
@@ -1135,6 +1134,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     );
 
     _debugLogPayload(request);
+    _pollingPaymentId = null;
     if (paymentType == PaymentType.pix) {
       context.read<PaymentBloc>().add(InitiatePixPayment(request));
     } else {
@@ -1173,25 +1173,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
           ? _pixPollCount > _quickPolls
           : !DateTime.now().isBefore(expiresAt);
       if (timedOut) {
-        timer.cancel();
-        if (mounted) {
-          // Dismiss modal and show timeout error
-          if (_pixModalOpen) {
-            Navigator.of(
-              context,
-              rootNavigator: true,
-            ).pop(PixPaymentResult.timeout);
-          }
-          _currentPixPayment = null;
-          setState(() => _isProcessing = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!.payment_pix_timeout),
-              backgroundColor: Colors.orange,
-            ),
-          );
-          context.read<PaymentBloc>().add(const ClearPixPayment());
-        }
+        _stopWaitingForPayment();
         return;
       }
       if (_pixPollCount > _quickPolls && _pixPollCount % 4 != 0) return;
@@ -1201,7 +1183,36 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
   }
 
+  /// Gives up on a pending charge. When the last checks failed the payment may
+  /// have gone through, so the customer is not told to simply pay again.
+  void _stopWaitingForPayment() {
+    _pixPollTimer?.cancel();
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final bloc = context.read<PaymentBloc>();
+    final unconfirmed = bloc.state.failedStatusChecks > 0;
+    if (_pixModalOpen) {
+      Navigator.of(context, rootNavigator: true).pop(PixPaymentResult.timeout);
+    }
+    _currentPixPayment = null;
+    setState(() => _isProcessing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          unconfirmed ? l10n.payment_unconfirmed : l10n.payment_pix_timeout,
+        ),
+        backgroundColor: Colors.orange,
+      ),
+    );
+    bloc.add(const ClearPixPayment());
+  }
+
   void _listenToPaymentState(BuildContext context, PaymentState state) {
+    if (state.failedStatusChecks >= _maxFailedChecks &&
+        _pixPollTimer?.isActive == true) {
+      _stopWaitingForPayment();
+      return;
+    }
     final transaction = state.currentTransaction;
     final expectedOrder = _checkoutResult?.orderId ?? _currentPixOrderId;
     final matches =
@@ -1254,7 +1265,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         _currentPixPayment == null) {
       setState(() => _isProcessing = false);
       if (transaction.externalId != null &&
-          transaction.externalId != _pixPaymentId &&
+          transaction.externalId != _pollingPaymentId &&
           _pixPollTimer?.isActive != true) {
         _startPixPolling(transaction.externalId!, expectedOrder);
       }
@@ -1265,7 +1276,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _currentPixPayment = state.pixPayment;
       _currentPixOrderId =
           state.pixPayment!.orderId ?? _checkoutResult?.orderId;
-      _pixPaymentId = state.pixPayment!.paymentId;
       _startPixPolling(
         state.pixPayment!.paymentId,
         _currentPixOrderId ?? 0,
