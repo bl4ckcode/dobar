@@ -201,7 +201,9 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
   ) async {
     final result = await _usecase.checkPaymentStatus(event.transactionId);
     result.fold(
-      (failure) => emit(state.copyWith(error: failure.errorMessage)),
+      // One failed poll (e.g. while the customer is in their bank app) says
+      // nothing about the payment; the next poll tries again.
+      (_) {},
       (transaction) => emit(state.copyWith(currentTransaction: transaction)),
     );
   }

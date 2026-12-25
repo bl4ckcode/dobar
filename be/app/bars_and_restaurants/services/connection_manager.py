@@ -5,6 +5,8 @@ import json
 from jose import jwt, JWTError
 import os
 import asyncio
+import logging
+from contextlib import suppress
 from typing import Dict, Set, Optional
 
 from app.errors import APIError
@@ -18,6 +20,7 @@ from ..schemas.orders import OrderStatusUpdate
 from .order_status import apply_status_transition, status_for_action
 
 ws_router = APIRouter(tags=["WebSocket"])
+logger = logging.getLogger(__name__)
 
 SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-here")
 ALGORITHM = "HS256"
@@ -524,7 +527,7 @@ async def websocket_order_status_tracking(
             "order_id": order_id,
             "status": order["status"],
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "estimated_ready_time": order["estimated_ready_time"].isoformat() if order.get("estimated_ready_time") else None,
+            "estimated_ready_time": order["estimated_ready_time"].isoformat() if order["estimated_ready_time"] else None,
             "message": f"Connected to order {order_id} status updates"
         }
         await websocket.send_json(initial_message)
@@ -543,8 +546,10 @@ async def websocket_order_status_tracking(
                 
     except WebSocketDisconnect:
         pass
-    except Exception as e:
-        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason=f"Internal error: {str(e)}")
+    except Exception:
+        logger.exception("Order tracking socket failed for order %s", order_id)
+        with suppress(Exception):
+            await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Internal error")
     finally:
         manager.disconnect_from_order(websocket, order_id)
 

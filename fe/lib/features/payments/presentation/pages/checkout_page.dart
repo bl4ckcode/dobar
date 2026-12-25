@@ -101,6 +101,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
   PixPaymentResponse? _currentPixPayment;
   int? _currentPixOrderId;
 
+  /// The last Pix charge shown. Its polling belongs to the QR modal, so closing
+  /// the modal must not restart it as if it were a pending card charge.
+  String? _pixPaymentId;
+
+  static const _pollInterval = Duration(seconds: 3);
+  static const _quickPolls = 30;
+
   /// How this venue takes payments (spec M01). Pagar.me until it loads.
   CheckoutPaymentConfig _paymentConfig = CheckoutPaymentConfig.pagarme;
   int? _paymentConfigBarId;
@@ -1151,17 +1158,21 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
   }
 
-  void _startPixPolling(String paymentId, int orderId) {
+  /// Polls a pending charge: a card for ~90 seconds, a Pix until [expiresAt]
+  /// (every 3 seconds at first, then every 12).
+  void _startPixPolling(String paymentId, int orderId, {DateTime? expiresAt}) {
     _pixPollTimer?.cancel();
     _pixPollCount = 0;
     _pollingPaymentId = paymentId;
 
     _currentPixOrderId = orderId;
 
-    _pixPollTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
+    _pixPollTimer = Timer.periodic(_pollInterval, (timer) {
       _pixPollCount++;
-      if (_pixPollCount > 30) {
-        // Timeout after ~90 seconds (30 polls × 3 seconds)
+      final timedOut = expiresAt == null
+          ? _pixPollCount > _quickPolls
+          : !DateTime.now().isBefore(expiresAt);
+      if (timedOut) {
         timer.cancel();
         if (mounted) {
           // Dismiss modal and show timeout error
@@ -1183,6 +1194,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         }
         return;
       }
+      if (_pixPollCount > _quickPolls && _pixPollCount % 4 != 0) return;
       if (mounted) {
         context.read<PaymentBloc>().add(CheckPaymentStatus(paymentId));
       }
@@ -1241,7 +1253,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
         !state.isProcessing &&
         _currentPixPayment == null) {
       setState(() => _isProcessing = false);
-      if (transaction.externalId != null && _pixPollTimer?.isActive != true) {
+      if (transaction.externalId != null &&
+          transaction.externalId != _pixPaymentId &&
+          _pixPollTimer?.isActive != true) {
         _startPixPolling(transaction.externalId!, expectedOrder);
       }
     }
@@ -1251,7 +1265,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _currentPixPayment = state.pixPayment;
       _currentPixOrderId =
           state.pixPayment!.orderId ?? _checkoutResult?.orderId;
-      _startPixPolling(state.pixPayment!.paymentId, _currentPixOrderId ?? 0);
+      _pixPaymentId = state.pixPayment!.paymentId;
+      _startPixPolling(
+        state.pixPayment!.paymentId,
+        _currentPixOrderId ?? 0,
+        expiresAt: state.pixPayment!.expiresAt,
+      );
       _pixModalOpen = true;
       PixPaymentModal.show(context, state.pixPayment!).then((result) {
         _pixModalOpen = false;

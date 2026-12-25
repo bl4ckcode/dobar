@@ -13,6 +13,8 @@ import 'package:barz/features/checkin/presentation/bloc/checkin_state.dart';
 import 'package:barz/features/payments/data/services/mercadopago_card_tokenizer.dart';
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/payments/domain/models/payment_method.dart';
+import 'package:barz/features/payments/domain/models/payment_model.dart';
+import 'package:barz/features/payments/domain/models/transaction.dart';
 import 'package:barz/features/payments/domain/services/card_tokenizer.dart';
 import 'package:barz/features/payments/domain/usecases/payment_usecase.dart';
 import 'package:barz/features/payments/presentation/widgets/save_card_consent_sheet.dart';
@@ -23,6 +25,7 @@ import 'package:barz/features/payments/presentation/bloc/payment_state.dart';
 import 'package:barz/features/payments/presentation/pages/checkout_page.dart';
 import 'package:barz/features/payments/presentation/widgets/pay_button.dart';
 import 'package:barz/features/payments/presentation/widgets/payment_methods_card.dart';
+import 'package:barz/features/payments/presentation/widgets/pix_payment_modal.dart';
 import 'package:barz/features/user/domain/models/user_document.dart';
 import 'package:barz/features/user/domain/models/user_model.dart';
 import 'package:barz/features/user/presentation/bloc/user_bloc.dart';
@@ -72,9 +75,12 @@ class _Tokenizer extends MercadoPagoCardTokenizer {
 /// cart answers a checkout only when [finishCheckout] is called, so a test can
 /// act while the order is being created.
 class _Checkout {
-  _Checkout(this.tester);
+  _Checkout(this.tester, {this.realPaymentBloc = false});
 
   final WidgetTester tester;
+
+  /// Runs the real [PaymentBloc] over the mocked [usecase].
+  final bool realPaymentBloc;
   final cart = _MockCartBloc();
   final user = _MockUserBloc();
   final payment = _MockPaymentBloc();
@@ -186,6 +192,14 @@ class _Checkout {
       ),
     ).thenAnswer((_) async => saveResult);
 
+    when(
+      () => usecase.getSavedCards(),
+    ).thenAnswer((_) async => const Right([]));
+    final PaymentBloc paymentBloc = realPaymentBloc
+        ? PaymentBloc(usecase)
+        : payment;
+    if (realPaymentBloc) addTearDown(paymentBloc.close);
+
     getItInjector
       ..registerSingleton<PaymentUsecase>(usecase)
       ..registerSingleton<CheckinBloc>(checkin)
@@ -206,7 +220,7 @@ class _Checkout {
           providers: [
             BlocProvider<CartBloc>.value(value: cart),
             BlocProvider<UserBloc>.value(value: user),
-            BlocProvider<PaymentBloc>.value(value: payment),
+            BlocProvider<PaymentBloc>.value(value: paymentBloc),
           ],
           child: CheckoutPage(
             arguments: CheckoutArguments(
@@ -273,6 +287,54 @@ class _Checkout {
   }
 
   Iterable<ProcessPayment> get charges => sent.whereType<ProcessPayment>();
+
+  int polls = 0;
+
+  /// Pays with Pix; the charge stays pending and [polls] counts status checks.
+  Future<void> payWithPix({
+    required DateTime expiresAt,
+    bool failPolls = false,
+  }) async {
+    when(() => usecase.initiatePixPayment(any())).thenAnswer(
+      (_) async => Right(
+        PixPaymentResponse(
+          paymentId: 'pay_pix',
+          qrCode: 'pix-code',
+          copyPaste: 'pix-code',
+          expiresAt: expiresAt,
+          amount: 98.26,
+        ),
+      ),
+    );
+    when(() => usecase.checkPaymentStatus(any())).thenAnswer((_) async {
+      polls++;
+      if (failPolls) return const Left(ServerFailure('offline', 503));
+      return Right(
+        Transaction.fromJson({
+          'payment_id': 'pay_pix',
+          'status': 'pending',
+          'amount': 98.26,
+          'created_at': '2026-12-24T22:42:17Z',
+        }),
+      );
+    });
+    tester
+        .widget<PaymentMethodsCard>(find.byType(PaymentMethodsCard))
+        .paymentOptions
+        .first
+        .onTap();
+    await tester.pump();
+    await pay();
+    await finishCheckout();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(PixPaymentModal), findsOneWidget);
+  }
+
+  Future<void> wait(int seconds) async {
+    for (var i = 0; i < seconds; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+  }
 }
 
 void main() {
@@ -281,6 +343,16 @@ void main() {
       const Checkout(orderType: 'dine_in', paymentMethod: 'credit_card'),
     );
     registerFallbackValue(const ClearPaymentError());
+    registerFallbackValue(
+      PaymentRequest(
+        orderId: 1,
+        barId: 1,
+        amount: 1,
+        idempotencyKey: 'k',
+        paymentType: PaymentType.pix,
+        customerInfo: CustomerInfo(name: '', email: '', document: ''),
+      ),
+    );
   });
 
   testWidgets('a typed Mercado Pago card is charged with its token', (
@@ -376,5 +448,54 @@ void main() {
     await page.finishCheckout();
 
     expect(page.charges, isEmpty);
+  });
+
+  testWidgets('closing the Pix QR stops checking the payment', (tester) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    await page.open();
+    await page.payWithPix(
+      expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+    );
+    await page.wait(7);
+    expect(page.polls, greaterThan(0));
+
+    Navigator.of(tester.element(find.byType(PixPaymentModal))).pop();
+    await page.wait(2);
+    final afterClosing = page.polls;
+    await page.wait(20);
+
+    expect(find.byType(PixPaymentModal), findsNothing);
+    expect(page.polls, afterClosing);
+  });
+
+  testWidgets('the Pix QR stays open while the charge can still be paid', (
+    tester,
+  ) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    await page.open();
+    await page.payWithPix(
+      expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+      failPolls: true,
+    );
+    await page.wait(150);
+
+    expect(find.byType(PixPaymentModal), findsOneWidget);
+    expect(page.polls, inInclusiveRange(31, 40));
+    Navigator.of(tester.element(find.byType(PixPaymentModal))).pop();
+    await page.wait(2);
+  });
+
+  testWidgets('an expired Pix closes the QR and stops checking', (
+    tester,
+  ) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    await page.open();
+    await page.payWithPix(expiresAt: DateTime.now());
+    await page.wait(5);
+    final afterExpiry = page.polls;
+    await page.wait(20);
+
+    expect(find.byType(PixPaymentModal), findsNothing);
+    expect(page.polls, afterExpiry);
   });
 }
