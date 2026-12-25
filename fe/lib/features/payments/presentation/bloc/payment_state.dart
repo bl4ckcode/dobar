@@ -15,6 +15,9 @@ abstract class PaymentState with _$PaymentState {
     @Default(false) bool isProcessing,
     String? error,
     int? paymentFailureStatus,
+
+    /// Payment status checks that failed in a row; any answer resets it.
+    @Default(0) int failedStatusChecks,
     Transaction? currentTransaction,
     PixPaymentResponse? pixPayment,
   }) = _PaymentState;

@@ -108,12 +108,16 @@ class WebSocketService {
     _updateState(WebSocketState.connecting);
 
     try {
-      _channel = WebSocketChannel.connect(_wsUri);
+      final channel = WebSocketChannel.connect(_wsUri);
+      _channel = channel;
 
       // Wait for the connection to be ready
-      await _channel!.ready;
+      await channel.ready;
+      if (_isDisposed) {
+        await channel.sink.close();
+        return;
+      }
 
-      _reconnectAttempts = 0;
       _updateState(WebSocketState.connected);
       _startHeartbeat();
 
@@ -128,6 +132,7 @@ class WebSocketService {
       // Path only: the full URI carries the auth token.
       debugPrint('[WebSocket] Connected to $path');
     } catch (e) {
+      if (_isDisposed) return;
       debugPrint('[WebSocket] Connection error: $e');
       _updateState(WebSocketState.error);
       _scheduleReconnect();
@@ -178,6 +183,10 @@ class WebSocketService {
   }
 
   void _handleMessage(dynamic data) {
+    if (_isDisposed) return;
+    // Only a socket that delivers data is healthy: one the server accepts and
+    // then drops must keep backing off instead of reconnecting forever.
+    _reconnectAttempts = 0;
     final raw = data.toString();
 
     // Handle plain-text server control frames (e.g. 'connected', 'error')
@@ -204,6 +213,7 @@ class WebSocketService {
   }
 
   void _handleError(dynamic error) {
+    if (_isDisposed) return;
     debugPrint('[WebSocket] Error: $error');
     _updateState(WebSocketState.error);
     _scheduleReconnect();
@@ -220,7 +230,7 @@ class WebSocketService {
   }
 
   void _updateState(WebSocketState newState) {
-    if (_currentState != newState) {
+    if (_currentState != newState && !_stateController.isClosed) {
       _currentState = newState;
       _stateController.add(newState);
     }

@@ -101,6 +101,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
   PixPaymentResponse? _currentPixPayment;
   int? _currentPixOrderId;
 
+  static const _pollInterval = Duration(seconds: 3);
+  static const _quickPolls = 30;
+
+  /// Checks that may fail in a row before the page stops waiting.
+  static const _maxFailedChecks = 10;
+
   /// How this venue takes payments (spec M01). Pagar.me until it loads.
   CheckoutPaymentConfig _paymentConfig = CheckoutPaymentConfig.pagarme;
   int? _paymentConfigBarId;
@@ -1128,6 +1134,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
     );
 
     _debugLogPayload(request);
+    _pollingPaymentId = null;
     if (paymentType == PaymentType.pix) {
       context.read<PaymentBloc>().add(InitiatePixPayment(request));
     } else {
@@ -1151,45 +1158,61 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
   }
 
-  void _startPixPolling(String paymentId, int orderId) {
+  /// Polls a pending charge: a card for ~90 seconds, a Pix until [expiresAt]
+  /// (every 3 seconds at first, then every 12).
+  void _startPixPolling(String paymentId, int orderId, {DateTime? expiresAt}) {
     _pixPollTimer?.cancel();
     _pixPollCount = 0;
     _pollingPaymentId = paymentId;
 
     _currentPixOrderId = orderId;
 
-    _pixPollTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
+    _pixPollTimer = Timer.periodic(_pollInterval, (timer) {
       _pixPollCount++;
-      if (_pixPollCount > 30) {
-        // Timeout after ~90 seconds (30 polls × 3 seconds)
-        timer.cancel();
-        if (mounted) {
-          // Dismiss modal and show timeout error
-          if (_pixModalOpen) {
-            Navigator.of(
-              context,
-              rootNavigator: true,
-            ).pop(PixPaymentResult.timeout);
-          }
-          _currentPixPayment = null;
-          setState(() => _isProcessing = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!.payment_pix_timeout),
-              backgroundColor: Colors.orange,
-            ),
-          );
-          context.read<PaymentBloc>().add(const ClearPixPayment());
-        }
+      final timedOut = expiresAt == null
+          ? _pixPollCount > _quickPolls
+          : !DateTime.now().isBefore(expiresAt);
+      if (timedOut) {
+        _stopWaitingForPayment();
         return;
       }
+      if (_pixPollCount > _quickPolls && _pixPollCount % 4 != 0) return;
       if (mounted) {
         context.read<PaymentBloc>().add(CheckPaymentStatus(paymentId));
       }
     });
   }
 
+  /// Gives up on a pending charge. When the last checks failed the payment may
+  /// have gone through, so the customer is not told to simply pay again.
+  void _stopWaitingForPayment() {
+    _pixPollTimer?.cancel();
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final bloc = context.read<PaymentBloc>();
+    final unconfirmed = bloc.state.failedStatusChecks > 0;
+    if (_pixModalOpen) {
+      Navigator.of(context, rootNavigator: true).pop(PixPaymentResult.timeout);
+    }
+    _currentPixPayment = null;
+    setState(() => _isProcessing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          unconfirmed ? l10n.payment_unconfirmed : l10n.payment_pix_timeout,
+        ),
+        backgroundColor: Colors.orange,
+      ),
+    );
+    bloc.add(const ClearPixPayment());
+  }
+
   void _listenToPaymentState(BuildContext context, PaymentState state) {
+    if (state.failedStatusChecks >= _maxFailedChecks &&
+        _pixPollTimer?.isActive == true) {
+      _stopWaitingForPayment();
+      return;
+    }
     final transaction = state.currentTransaction;
     final expectedOrder = _checkoutResult?.orderId ?? _currentPixOrderId;
     final matches =
@@ -1241,7 +1264,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
         !state.isProcessing &&
         _currentPixPayment == null) {
       setState(() => _isProcessing = false);
-      if (transaction.externalId != null && _pixPollTimer?.isActive != true) {
+      if (transaction.externalId != null &&
+          transaction.externalId != _pollingPaymentId &&
+          _pixPollTimer?.isActive != true) {
         _startPixPolling(transaction.externalId!, expectedOrder);
       }
     }
@@ -1251,7 +1276,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _currentPixPayment = state.pixPayment;
       _currentPixOrderId =
           state.pixPayment!.orderId ?? _checkoutResult?.orderId;
-      _startPixPolling(state.pixPayment!.paymentId, _currentPixOrderId ?? 0);
+      _startPixPolling(
+        state.pixPayment!.paymentId,
+        _currentPixOrderId ?? 0,
+        expiresAt: state.pixPayment!.expiresAt,
+      );
       _pixModalOpen = true;
       PixPaymentModal.show(context, state.pixPayment!).then((result) {
         _pixModalOpen = false;

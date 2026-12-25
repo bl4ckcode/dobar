@@ -127,6 +127,7 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
         currentTransaction: null,
         pixPayment: null,
         paymentFailureStatus: null,
+        failedStatusChecks: 0,
       ),
     );
     final result = await _usecase.processPayment(event.request);
@@ -157,6 +158,7 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
         currentTransaction: null,
         pixPayment: null,
         paymentFailureStatus: null,
+        failedStatusChecks: 0,
       ),
     );
     final result = await _usecase.initiatePixPayment(event.request);
@@ -201,8 +203,14 @@ class PaymentBloc extends Bloc<PaymentEvent, PaymentState> {
   ) async {
     final result = await _usecase.checkPaymentStatus(event.transactionId);
     result.fold(
-      (failure) => emit(state.copyWith(error: failure.errorMessage)),
-      (transaction) => emit(state.copyWith(currentTransaction: transaction)),
+      // A failed check says nothing about the payment itself, so it is counted
+      // instead of being reported as a payment error.
+      (_) => emit(
+        state.copyWith(failedStatusChecks: state.failedStatusChecks + 1),
+      ),
+      (transaction) => emit(
+        state.copyWith(currentTransaction: transaction, failedStatusChecks: 0),
+      ),
     );
   }
 
