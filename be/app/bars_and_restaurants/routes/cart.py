@@ -4,6 +4,7 @@ Cart management routes.
 
 from fastapi import APIRouter, Depends, status, Header
 from sqlalchemy import and_
+from contextlib import asynccontextmanager
 from typing import List, Optional
 from decimal import ROUND_HALF_UP, Decimal
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from ..schemas.cart import Cart, CartItem, CartItemCreate, CartItemUpdate, Check
 from app.database import database
 from app.payment import get_payment_gateway, PaymentGateway
 from app.payment import get_dpe_client
+from app.redis_client import CacheService
+from ..services.cart_service import CartService
 
 cart_router = APIRouter(prefix="/cart", tags=["Cart"])
 
@@ -39,6 +42,16 @@ async def get_or_create_cart(user_id: int) -> CartModel:
         cart = await database.fetch_one(CartModel.__table__.select().where(CartModel.id == cart_id))
     
     return cart
+
+
+@asynccontextmanager
+async def locked_cart(user_id: int):
+    cart = await get_or_create_cart(user_id)
+    async with database.transaction():
+        await database.fetch_one(
+            CartModel.__table__.select().where(CartModel.id == cart["id"]).with_for_update()
+        )
+        yield cart
 
 
 async def get_cart_items(cart_id: int) -> List[CartItemModel]:
@@ -174,45 +187,44 @@ async def add_item_to_cart(
     current_user: AuthUser = Depends(get_current_user)
 ):
     """Add an item to the cart. If item already exists, update quantity."""
-    cart = await get_or_create_cart(current_user.id)
-    
-    # Check if item already exists in cart
-    query = CartItemModel.__table__.select().where(
-        and_(
-            CartItemModel.cart_id == cart["id"],
-            CartItemModel.menu_item_id == item.menu_item_id,
-            CartItemModel.bar_id == item.bar_id
+    async with locked_cart(current_user.id) as cart:
+        # Check if item already exists in cart
+        query = CartItemModel.__table__.select().where(
+            and_(
+                CartItemModel.cart_id == cart["id"],
+                CartItemModel.menu_item_id == item.menu_item_id,
+                CartItemModel.bar_id == item.bar_id
+            )
         )
-    )
-    existing_item = await database.fetch_one(query)
-    
-    if existing_item:
-        new_quantity = existing_item["quantity"] + item.quantity
-        update_query = (
-            CartItemModel.__table__
-            .update()
-            .where(CartItemModel.id == existing_item["id"])
-            .values(quantity=new_quantity, updated_at=datetime.utcnow())
-        )
-        await database.execute(update_query)
-        
-        item = await database.fetch_one(
-            CartItemModel.__table__.select().where(CartItemModel.id == existing_item["id"])
-        )
-        return with_total_price(item)
-    else:
-        now = datetime.utcnow()
-        item_data = {
-            **item.model_dump(),
-            "cart_id": cart["id"],
-            "created_at": now,
-            "updated_at": now
-        }
-        item_id = await database.execute(CartItemModel.__table__.insert().values(**item_data))
-        item = await database.fetch_one(
-            CartItemModel.__table__.select().where(CartItemModel.id == item_id)
-        )
-        return with_total_price(item)
+        existing_item = await database.fetch_one(query)
+
+        if existing_item:
+            new_quantity = existing_item["quantity"] + item.quantity
+            update_query = (
+                CartItemModel.__table__
+                .update()
+                .where(CartItemModel.id == existing_item["id"])
+                .values(quantity=new_quantity, updated_at=datetime.utcnow())
+            )
+            await database.execute(update_query)
+
+            item = await database.fetch_one(
+                CartItemModel.__table__.select().where(CartItemModel.id == existing_item["id"])
+            )
+            return with_total_price(item)
+        else:
+            now = datetime.utcnow()
+            item_data = {
+                **item.model_dump(),
+                "cart_id": cart["id"],
+                "created_at": now,
+                "updated_at": now
+            }
+            item_id = await database.execute(CartItemModel.__table__.insert().values(**item_data))
+            item = await database.fetch_one(
+                CartItemModel.__table__.select().where(CartItemModel.id == item_id)
+            )
+            return with_total_price(item)
 
 
 @cart_router.put("/items/{item_id}", response_model=CartItem)
@@ -222,32 +234,31 @@ async def update_cart_item(
     current_user: AuthUser = Depends(get_current_user)
 ):
     """Update the quantity of a cart item."""
-    cart = await get_or_create_cart(current_user.id)
-    
-    # Verify item belongs to user's cart
-    query = CartItemModel.__table__.select().where(
-        and_(
-            CartItemModel.id == item_id,
-            CartItemModel.cart_id == cart["id"]
+    async with locked_cart(current_user.id) as cart:
+        # Verify item belongs to user's cart
+        query = CartItemModel.__table__.select().where(
+            and_(
+                CartItemModel.id == item_id,
+                CartItemModel.cart_id == cart["id"]
+            )
         )
-    )
-    cart_item = await database.fetch_one(query)
-    
-    if not cart_item:
-        raise APIError.cart_item_not_found()
-    
-    update_query = (
-        CartItemModel.__table__
-        .update()
-        .where(CartItemModel.id == item_id)
-        .values(quantity=item_update.quantity, updated_at=datetime.utcnow())
-    )
-    await database.execute(update_query)
-    
-    item = await database.fetch_one(
-        CartItemModel.__table__.select().where(CartItemModel.id == item_id)
-    )
-    return with_total_price(item)
+        cart_item = await database.fetch_one(query)
+
+        if not cart_item:
+            raise APIError.cart_item_not_found()
+
+        update_query = (
+            CartItemModel.__table__
+            .update()
+            .where(CartItemModel.id == item_id)
+            .values(quantity=item_update.quantity, updated_at=datetime.utcnow())
+        )
+        await database.execute(update_query)
+
+        item = await database.fetch_one(
+            CartItemModel.__table__.select().where(CartItemModel.id == item_id)
+        )
+        return with_total_price(item)
 
 
 @cart_router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -256,33 +267,31 @@ async def remove_cart_item(
     current_user: AuthUser = Depends(get_current_user)
 ):
     """Remove an item from the cart."""
-    cart = await get_or_create_cart(current_user.id)
-    
-    # Verify item belongs to user's cart
-    query = CartItemModel.__table__.select().where(
-        and_(
-            CartItemModel.id == item_id,
-            CartItemModel.cart_id == cart["id"]
+    async with locked_cart(current_user.id) as cart:
+        # Verify item belongs to user's cart
+        query = CartItemModel.__table__.select().where(
+            and_(
+                CartItemModel.id == item_id,
+                CartItemModel.cart_id == cart["id"]
+            )
         )
-    )
-    cart_item = await database.fetch_one(query)
-    
-    if not cart_item:
-        raise APIError.cart_item_not_found()
-    
-    # Delete item
-    delete_query = CartItemModel.__table__.delete().where(CartItemModel.id == item_id)
-    await database.execute(delete_query)
+        cart_item = await database.fetch_one(query)
+
+        if not cart_item:
+            raise APIError.cart_item_not_found()
+
+        # Delete item
+        delete_query = CartItemModel.__table__.delete().where(CartItemModel.id == item_id)
+        await database.execute(delete_query)
 
 
 @cart_router.delete("/", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_cart(current_user: AuthUser = Depends(get_current_user)):
     """Clear all items from the cart."""
-    cart = await get_or_create_cart(current_user.id)
-    
-    # Delete all items
-    delete_query = CartItemModel.__table__.delete().where(CartItemModel.cart_id == cart["id"])
-    await database.execute(delete_query)
+    async with locked_cart(current_user.id) as cart:
+        # Delete all items
+        delete_query = CartItemModel.__table__.delete().where(CartItemModel.cart_id == cart["id"])
+        await database.execute(delete_query)
 
 
 async def checkout_order_response(user_id, order_id):
@@ -345,7 +354,10 @@ async def checkout(
     if checkout_request.defer_payment and not x_idempotency_key:
         raise APIError.validation_error("Deferred checkout requires X-Idempotency-Key")
     idempotency_key = operation_key(current_user.id, "/cart/checkout", x_idempotency_key or str(uuid.uuid4()))
-    fingerprint = hashlib.sha256(json.dumps(checkout_request.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    fingerprint_fields = checkout_request.model_dump(mode="json")
+    if checkout_request.expected_total is None:
+        fingerprint_fields.pop("expected_total")
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_fields, sort_keys=True).encode()).hexdigest()
 
     async with WalletLock(current_user.id, idempotency_key):
         cached = await database.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == idempotency_key))
@@ -433,6 +445,13 @@ async def checkout(
         discount = discount.quantize(cents, rounding=ROUND_HALF_UP)
         total = (subtotal + tax + tip + delivery_fee - discount).quantize(cents, rounding=ROUND_HALF_UP)
         
+        expected = checkout_request.expected_total
+        if expected is not None:
+            accepted = (total, total + (discount - promotion_discount))
+            if all(abs(amount - Decimal(str(expected))) > cents for amount in accepted):
+                await CacheService.delete(CartService.menu_cache_key(bar_id))
+                raise APIError.cart_total_changed()
+
         # Normalize payment method - handle both "pix" and "__pix__" formats
         payment_method_normalized = checkout_request.payment_method
         if payment_method_normalized == "__pix__":
@@ -605,7 +624,6 @@ async def sync_cart(
     Sync cart state: calculates totals, verifies stock/prices, and validates location/promotions.
     This is a server-driven UI endpoint that returns the full view state for the cart.
     """
-    from ..services.cart_service import CartService
     from ..models.relational_models import Menu, MenuItem
     from datetime import datetime
     
@@ -614,37 +632,36 @@ async def sync_cart(
     # Persist the cart state in DB if there are no hard errors
     has_errors = any(issue.severity == "error" for issue in response.validation_issues)
     if not has_errors:
-        cart = await get_or_create_cart(current_user.id)
-        
-        # Clear existing items
-        delete_query = CartItemModel.__table__.delete().where(CartItemModel.cart_id == cart["id"])
-        await database.execute(delete_query)
-        
-        # Insert new items
-        if response.items:
-            first_item_id = response.items[0].menu_item_id
-            query = MenuItem.__table__.select().where(MenuItem.id == first_item_id)
-            menu_item_record = await database.fetch_one(query)
-            bar_id = None
-            if menu_item_record:
-                menu_query = Menu.__table__.select().where(Menu.id == menu_item_record["menu_id"])
-                menu_record = await database.fetch_one(menu_query)
-                if menu_record:
-                    bar_id = menu_record["bar_id"]
-            
-            if bar_id:
-                for item in response.items:
-                    now = datetime.utcnow()
-                    item_data = {
-                        "cart_id": cart["id"],
-                        "menu_item_id": item.menu_item_id,
-                        "menu_item_name": item.name,
-                        "bar_id": bar_id,
-                        "quantity": item.quantity,
-                        "unit_price": item.unit_price,
-                        "created_at": now,
-                        "updated_at": now
-                    }
-                    await database.execute(CartItemModel.__table__.insert().values(**item_data))
-                    
+        async with locked_cart(current_user.id) as cart:
+            # Clear existing items
+            delete_query = CartItemModel.__table__.delete().where(CartItemModel.cart_id == cart["id"])
+            await database.execute(delete_query)
+
+            # Insert new items
+            if response.items:
+                first_item_id = response.items[0].menu_item_id
+                query = MenuItem.__table__.select().where(MenuItem.id == first_item_id)
+                menu_item_record = await database.fetch_one(query)
+                bar_id = None
+                if menu_item_record:
+                    menu_query = Menu.__table__.select().where(Menu.id == menu_item_record["menu_id"])
+                    menu_record = await database.fetch_one(menu_query)
+                    if menu_record:
+                        bar_id = menu_record["bar_id"]
+
+                if bar_id:
+                    for item in response.items:
+                        now = datetime.utcnow()
+                        item_data = {
+                            "cart_id": cart["id"],
+                            "menu_item_id": item.menu_item_id,
+                            "menu_item_name": item.name,
+                            "bar_id": bar_id,
+                            "quantity": item.quantity,
+                            "unit_price": item.unit_price,
+                            "created_at": now,
+                            "updated_at": now
+                        }
+                        await database.execute(CartItemModel.__table__.insert().values(**item_data))
+
     return response

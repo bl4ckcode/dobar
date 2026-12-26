@@ -13,12 +13,16 @@ from app.redis_client import CacheService
 
 class CartService:
     @staticmethod
+    def menu_cache_key(bar_id: int) -> str:
+        return f"menu:{bar_id}:cart-items"
+
+    @staticmethod
     async def get_menu_items_from_cache(bar_id: int) -> Dict[int, dict]:
         """
         Fetch menu items from Redis or DB if missing.
         Returns a dict mapped by item_id.
         """
-        cache_key = f"menu:{bar_id}:items"
+        cache_key = CartService.menu_cache_key(bar_id)
         cached_items = await CacheService.get(cache_key)
         
         if cached_items:
@@ -48,11 +52,12 @@ class CartService:
         items_map = {}
         for item in items:
             item_dict = dict(item)
+            promotional = item_dict.get("promotional_price")
             # Serialize for cache
             items_map[item_dict["id"]] = {
                 "id": item_dict["id"],
                 "name": item_dict["name"],
-                "price": float(item_dict["price"]),
+                "price": float(item_dict["price"] if promotional is None else promotional),
                 "picture": item_dict.get("picture"),
                 "available": item_dict.get("available", True),
                 "category": item_dict.get("category")

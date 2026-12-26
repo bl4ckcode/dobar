@@ -16,6 +16,7 @@ abstract class AbstractCartRepository {
     String? tableNumber,
     String? specialInstructions,
     List<String>? activePromotionIds,
+    double? expectedTotal,
   });
 
   Future<Either<Failure, SpotAvailability>> checkSpotAvailability({

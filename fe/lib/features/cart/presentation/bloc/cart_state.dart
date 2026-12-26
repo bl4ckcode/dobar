@@ -27,5 +27,10 @@ sealed class CartState with _$CartState {
   const factory CartState.cleared() = CartCleared;
   const factory CartState.checkoutSuccess({required CheckoutResult result}) =
       CheckoutSuccess;
-  const factory CartState.error({required String message}) = CartError;
+  const factory CartState.error({
+    required String message,
+
+    /// The stored cart no longer costs what the customer was shown.
+    @Default(false) bool totalChanged,
+  }) = CartError;
 }

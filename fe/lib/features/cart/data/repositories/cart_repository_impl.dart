@@ -56,6 +56,7 @@ class CartRepositoryImpl extends AbstractCartRepository {
     String? tableNumber,
     String? specialInstructions,
     List<String>? activePromotionIds,
+    double? expectedTotal,
   }) async {
     try {
       final result = await networkDataSource.checkout(
@@ -64,10 +65,11 @@ class CartRepositoryImpl extends AbstractCartRepository {
         tableNumber: tableNumber,
         specialInstructions: specialInstructions,
         activePromotionIds: activePromotionIds,
+        expectedTotal: expectedTotal,
       );
       return Right(result);
     } on ServerException catch (e) {
-      return Left(ServerFailure(e.message, e.statusCode));
+      return Left(ServerFailure(e.message, e.statusCode, details: e.details));
     }
   }
 

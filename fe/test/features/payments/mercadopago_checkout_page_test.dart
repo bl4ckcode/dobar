@@ -105,7 +105,7 @@ class _Checkout {
   final checkouts = <Checkout>[];
   late CartState cartState;
 
-  static final order = CheckoutResult.fromJson({
+  CheckoutResult order = CheckoutResult.fromJson({
     'order_id': 1397,
     'bar_id': 17,
     'total': 98.26,
@@ -518,5 +518,25 @@ void main() {
 
     expect(find.byType(PixPaymentModal), findsNothing);
     expect(page.polls, afterExpiry);
+  });
+
+  testWidgets('an order costing more than the screen shows is not charged', (
+    tester,
+  ) async {
+    final page = _Checkout(tester)
+      ..order = CheckoutResult.fromJson({
+        'order_id': 1408,
+        'bar_id': 17,
+        'total': 163.7,
+        'items': [],
+      });
+    await page.open();
+    await page.addCard(save: false);
+    await page.pay();
+    await page.finishCheckout();
+
+    expect(page.checkouts.single.expectedTotal, 98.26);
+    expect(page.charges, isEmpty);
+    expect(find.textContaining('The total changed'), findsOneWidget);
   });
 }

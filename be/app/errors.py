@@ -81,6 +81,7 @@ class ErrorCode(str, Enum):
     # Cart Errors
     CART_ITEM_NOT_FOUND = "CART_ITEM_NOT_FOUND"
     CART_EMPTY = "CART_EMPTY"
+    CART_TOTAL_CHANGED = "CART_TOTAL_CHANGED"
 
     # Invitation Errors
     INVITATION_EXPIRED = "INVITATION_EXPIRED"
@@ -150,6 +151,7 @@ ERROR_MESSAGES: Dict[ErrorCode, str] = {
     
     ErrorCode.CART_ITEM_NOT_FOUND: "Cart item not found",
     ErrorCode.CART_EMPTY: "Cart is empty",
+    ErrorCode.CART_TOTAL_CHANGED: "The cart total changed. Review your cart and try again",
     ErrorCode.INVITATION_EXPIRED: "Invitation expired",
     ErrorCode.INVITATION_REVOKED: "Invitation revoked",
     ErrorCode.INVITATION_CONTACT_MISMATCH: "Invitation recipient does not match authenticated user",
@@ -353,6 +355,10 @@ class APIError(Exception):
     @classmethod
     def cart_empty(cls, message: Optional[str] = None):
         return cls(400, ErrorCode.CART_EMPTY, message)
+
+    @classmethod
+    def cart_total_changed(cls, message: Optional[str] = None):
+        return cls(409, ErrorCode.CART_TOTAL_CHANGED, message)
 
     # ============== Pro Coupon Errors ==============
 

@@ -29,6 +29,7 @@ sealed class CartEvent with _$CartEvent {
     String? tableNumber,
     String? specialInstructions,
     List<String>? activePromotionIds,
+    double? expectedTotal,
   }) = Checkout;
   const factory CartEvent.syncCart() = SyncCart;
 

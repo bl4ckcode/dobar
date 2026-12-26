@@ -978,6 +978,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         tableNumber: location,
         specialInstructions: args.instructions,
         activePromotionIds: args.activePromotionIds,
+        expectedTotal: args.total,
       ),
     );
   }
@@ -1017,6 +1018,21 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (mounted) setState(() => _isProcessing = false);
       context.read<CartBloc>().add(cart_event.ClearCart());
       AppRoute.goOrder(context, result.orderId);
+      return;
+    }
+
+    // Never charge more than the total on screen, give or take a rounded cent.
+    if (result.total > (widget.arguments?.total ?? 0) + 0.011) {
+      if (mounted) setState(() => _isProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.checkout_total_changed,
+            style: TextStyle(color: Theme.of(context).colorScheme.onError),
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
       return;
     }
 
@@ -1153,7 +1169,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _charge = null;
       if (mounted) setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(state.message), backgroundColor: Colors.red),
+        SnackBar(
+          content: Text(
+            state.totalChanged
+                ? AppLocalizations.of(context)!.checkout_total_changed
+                : state.message,
+          ),
+          backgroundColor: Colors.red,
+        ),
       );
     }
   }

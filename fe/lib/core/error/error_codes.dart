@@ -44,6 +44,7 @@ enum ErrorCode {
 
   cartItemNotFound('CART_ITEM_NOT_FOUND', 'Cart item not found'),
   cartEmpty('CART_EMPTY', 'Cart is empty'),
+  cartTotalChanged('CART_TOTAL_CHANGED', 'The cart total changed'),
 
   locationPermissionDenied(
     'LOCATION_PERMISSION_DENIED',

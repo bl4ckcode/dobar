@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
@@ -8,6 +10,7 @@ import pytest
 from app.auth.rbac_models import UserProfile
 from app.bars_and_restaurants.models.relational_models import UserDocument, Order, Menu, MenuItem, Bar
 from app.bars_and_restaurants.models.cart_models import Cart, CartItem
+from app.bars_and_restaurants.schemas.cart import CheckoutRequest
 from app.payment import routes
 from app.payment.models import PaymentCard, IdempotencyKey
 from app.payment.order_payments import charge_order, customer_for_payment
@@ -349,3 +352,83 @@ async def test_successful_sync_charge_confirms_pending_order(payer, test_order_i
     order = await test_database.fetch_one(Order.__table__.select().where(Order.id == test_order_in_db["id"]))
     assert order["payment_status"] == "paid"
     assert order["status"] == "confirmed"
+
+
+DEFERRED_PIX = {"order_type": "dine_in", "payment_method": "pix", "defer_payment": True}
+
+
+@pytest.mark.parametrize("shown", [9.5, 19.5, 40.0])
+async def test_checkout_refuses_a_total_the_customer_did_not_see(
+    client, auth_headers, payer, cart_ready, dpe, shown,
+):
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": shown},
+        headers={**auth_headers, "X-Idempotency-Key": "shown-total"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "CART_TOTAL_CHANGED"
+    assert not await test_database.fetch_all(Order.__table__.select())
+    assert await test_database.fetch_all(CartItem.__table__.select())
+    retry = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 20.0},
+        headers={**auth_headers, "X-Idempotency-Key": "shown-total"},
+    )
+    assert retry.status_code == 201, retry.text
+
+
+async def test_checkout_accepts_the_total_before_the_progressive_discount(
+    client, auth_headers, payer, cart_ready, dpe, monkeypatch,
+):
+    from app.bars_and_restaurants.services import discounts
+    monkeypatch.setattr(
+        discounts, "calculate_progressive_discount", AsyncMock(return_value={"percentage": 0.1})
+    )
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 20.0},
+        headers={**auth_headers, "X-Idempotency-Key": "progressive"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["total"] == 18.0
+
+
+async def test_cart_prices_match_the_promotional_price_charged(
+    client, auth_headers, payer, cart_ready, dpe, test_bar_in_db, monkeypatch,
+):
+    from app.bars_and_restaurants.services import cart_service
+    monkeypatch.setattr(cart_service, "database", test_database)
+    monkeypatch.setattr(cart_service.CacheService, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(cart_service.CacheService, "set", AsyncMock())
+    await test_database.execute(MenuItem.__table__.update().values(promotional_price=15))
+    prices = await cart_service.CartService.get_menu_items_from_cache(test_bar_in_db["id"])
+    assert [item["price"] for item in prices.values()] == [15.0]
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 15.0},
+        headers={**auth_headers, "X-Idempotency-Key": "promotional"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["total"] == 15.0
+
+
+@pytest.mark.parametrize("stored_total,retry_total,expected_status", [
+    (None, None, 201), (20.0, 20.0, 201), (None, 20.0, 409), (20.0, None, 409), (20.0, 21.0, 409),
+])
+async def test_checkout_replays_orders_across_versions(
+    client, auth_headers, payer, cart_ready, dpe, stored_total, retry_total, expected_status,
+):
+    def body(total):
+        return DEFERRED_PIX if total is None else {**DEFERRED_PIX, "expected_total": total}
+
+    headers = {**auth_headers, "X-Idempotency-Key": "across-versions"}
+    first = await client.post("/cart/checkout", json=body(stored_total), headers=headers)
+    assert first.status_code == 201, first.text
+    if stored_total is None:
+        legacy = CheckoutRequest(**DEFERRED_PIX).model_dump(mode="json", exclude={"expected_total"})
+        stored = await test_database.fetch_one(IdempotencyKey.__table__.select())
+        assert stored["response_body"]["fingerprint"] == hashlib.sha256(
+            json.dumps(legacy, sort_keys=True).encode()
+        ).hexdigest()
+    retry = await client.post("/cart/checkout", json=body(retry_total), headers=headers)
+    assert retry.status_code == expected_status, retry.text
+    if expected_status == 201:
+        assert retry.json()["order_id"] == first.json()["order_id"]
+    assert len(await test_database.fetch_all(Order.__table__.select())) == 1

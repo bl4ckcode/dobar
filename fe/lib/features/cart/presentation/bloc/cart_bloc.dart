@@ -19,6 +19,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   final AbstractBarRepository barRepository;
   CartSyncRequest? _lastSyncRequest;
   CheckoutResult? pendingCheckout;
+  int _resetGeneration = 0;
 
   CartBloc({required this.cartUsecase, required this.barRepository})
     : super(CartInitial()) {
@@ -532,6 +533,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   /// The bloc is process-wide, so it must forget the previous account's cart
   /// and pending order; this also supersedes any load still in flight.
   void _onResetCart(ResetCart event, Emitter<CartState> emit) {
+    _resetGeneration++;
     pendingCheckout = null;
     _lastSyncRequest = null;
     emit(const CartState.initial());
@@ -603,18 +605,32 @@ class CartBloc extends Bloc<CartEvent, CartState> {
 
     final currentLoadedState = state is CartLoaded ? state : null;
     emit(const CartLoading());
+    final generation = _resetGeneration;
     final result = await cartUsecase.checkout(
       orderType: event.orderType,
       paymentMethod: event.paymentMethod,
       tableNumber: event.tableNumber,
       specialInstructions: event.specialInstructions,
       activePromotionIds: event.activePromotionIds,
+      expectedTotal: event.expectedTotal,
     );
+    // The session ended meanwhile: this answer belongs to the previous account.
+    if (generation != _resetGeneration) return;
     result.fold(
       (failure) {
-        emit(CartError(message: failure.errorMessage));
+        final totalChanged =
+            failure is ServerFailure &&
+            failure.details['error_code'] == 'CART_TOTAL_CHANGED';
+        emit(
+          CartError(message: failure.errorMessage, totalChanged: totalChanged),
+        );
         if (currentLoadedState != null) {
           emit(currentLoadedState);
+        }
+        if (totalChanged) {
+          // Send this cart again even though it did not change here.
+          _lastSyncRequest = null;
+          add(const SyncCart());
         }
       },
       (checkoutResult) {

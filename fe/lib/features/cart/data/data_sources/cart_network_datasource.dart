@@ -77,6 +77,7 @@ class CartNetworkDataSource {
     String? tableNumber,
     String? specialInstructions,
     List<String>? activePromotionIds,
+    double? expectedTotal,
   }) async {
     _scopeToUser();
     try {
@@ -89,6 +90,7 @@ class CartNetworkDataSource {
         'location_identifier': ?tableNumber,
         'special_instructions': ?specialInstructions,
         'active_promotion_ids': ?activePromotionIds,
+        'expected_total': ?expectedTotal,
       };
 
       final response = await dio.post(
@@ -99,9 +101,12 @@ class CartNetworkDataSource {
       _pendingCheckout = CheckoutResult.fromJson(response.data);
       return _pendingCheckout!;
     } on DioException catch (e) {
+      final body = e.response?.data;
+      final code = body is Map ? body['error_code'] : null;
       throw ServerException(
-        e.response?.data?['detail'] ?? 'Checkout failed',
+        (body is Map ? body['detail'] : null) ?? 'Checkout failed',
         e.response?.statusCode,
+        details: {'error_code': ?code},
       );
     }
   }
