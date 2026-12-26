@@ -19,6 +19,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   final AbstractBarRepository barRepository;
   CartSyncRequest? _lastSyncRequest;
   CheckoutResult? pendingCheckout;
+  int _resetGeneration = 0;
 
   CartBloc({required this.cartUsecase, required this.barRepository})
     : super(CartInitial()) {
@@ -532,6 +533,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   /// The bloc is process-wide, so it must forget the previous account's cart
   /// and pending order; this also supersedes any load still in flight.
   void _onResetCart(ResetCart event, Emitter<CartState> emit) {
+    _resetGeneration++;
     pendingCheckout = null;
     _lastSyncRequest = null;
     emit(const CartState.initial());
@@ -603,6 +605,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
 
     final currentLoadedState = state is CartLoaded ? state : null;
     emit(const CartLoading());
+    final generation = _resetGeneration;
     final result = await cartUsecase.checkout(
       orderType: event.orderType,
       paymentMethod: event.paymentMethod,
@@ -611,6 +614,8 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       activePromotionIds: event.activePromotionIds,
       expectedTotal: event.expectedTotal,
     );
+    // The session ended meanwhile: this answer belongs to the previous account.
+    if (generation != _resetGeneration) return;
     result.fold(
       (failure) {
         final totalChanged =

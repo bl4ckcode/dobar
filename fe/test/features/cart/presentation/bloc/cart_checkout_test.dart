@@ -290,4 +290,69 @@ void main() {
     expect(cartBloc.state, isA<CartLoaded>());
     verify(() => mockCartUsecase.syncCart(any())).called(2);
   });
+
+  for (final outcome in <String, Either<Failure, CheckoutResult>>{
+    'changed total': const Left(
+      ServerFailure(
+        'Checkout failed',
+        409,
+        details: {'error_code': 'CART_TOTAL_CHANGED'},
+      ),
+    ),
+    'success': Right(
+      CheckoutResult(
+        orderId: 123,
+        status: 'success',
+        total: 100,
+        message: 'Order created',
+        paymentStatus: 'pending',
+      ),
+    ),
+  }.entries) {
+    test('a checkout ${outcome.key} after ResetCart is discarded', () async {
+      final requestStarted = Completer<void>();
+      final answer = Completer<Either<Failure, CheckoutResult>>();
+      when(
+        () => mockCartUsecase.getPendingCheckout(),
+      ).thenAnswer((_) async => const Right(null));
+      when(
+        () => mockCartUsecase.getCart(),
+      ).thenAnswer((_) async => Right(tCartModel));
+      when(
+        () => mockCartUsecase.syncCart(any()),
+      ).thenAnswer((_) async => Right(tCartModel));
+      when(
+        () => mockCartUsecase.checkout(
+          orderType: any(named: 'orderType'),
+          paymentMethod: any(named: 'paymentMethod'),
+          tableNumber: any(named: 'tableNumber'),
+          specialInstructions: any(named: 'specialInstructions'),
+          activePromotionIds: any(named: 'activePromotionIds'),
+          expectedTotal: any(named: 'expectedTotal'),
+        ),
+      ).thenAnswer((_) {
+        requestStarted.complete();
+        return answer.future;
+      });
+      cartBloc.add(const LoadCart());
+      await cartBloc.stream.firstWhere((s) => s is CartLoaded && !s.isLoading);
+
+      cartBloc.add(
+        const Checkout(
+          orderType: 'dine_in',
+          paymentMethod: 'pix',
+          expectedTotal: 91.8,
+        ),
+      );
+      await requestStarted.future;
+      cartBloc.add(const ResetCart());
+      await cartBloc.stream.firstWhere((s) => s is CartInitial);
+      answer.complete(outcome.value);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+
+      expect(cartBloc.state, isA<CartInitial>());
+      expect(cartBloc.pendingCheckout, isNull);
+      verifyNever(() => mockCartUsecase.syncCart(any()));
+    });
+  }
 }

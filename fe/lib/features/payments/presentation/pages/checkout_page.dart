@@ -1026,8 +1026,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
       if (mounted) setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(AppLocalizations.of(context)!.checkout_total_changed),
-          backgroundColor: Colors.red,
+          content: Text(
+            AppLocalizations.of(context)!.checkout_total_changed,
+            style: TextStyle(color: Theme.of(context).colorScheme.onError),
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
         ),
       );
       return;

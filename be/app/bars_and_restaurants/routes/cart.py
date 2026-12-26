@@ -354,7 +354,10 @@ async def checkout(
     if checkout_request.defer_payment and not x_idempotency_key:
         raise APIError.validation_error("Deferred checkout requires X-Idempotency-Key")
     idempotency_key = operation_key(current_user.id, "/cart/checkout", x_idempotency_key or str(uuid.uuid4()))
-    fingerprint = hashlib.sha256(json.dumps(checkout_request.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    fingerprint_fields = checkout_request.model_dump(mode="json")
+    if checkout_request.expected_total is None:
+        fingerprint_fields.pop("expected_total")
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_fields, sort_keys=True).encode()).hexdigest()
 
     async with WalletLock(current_user.id, idempotency_key):
         cached = await database.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == idempotency_key))

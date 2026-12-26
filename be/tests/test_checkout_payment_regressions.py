@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
@@ -8,6 +10,7 @@ import pytest
 from app.auth.rbac_models import UserProfile
 from app.bars_and_restaurants.models.relational_models import UserDocument, Order, Menu, MenuItem, Bar
 from app.bars_and_restaurants.models.cart_models import Cart, CartItem
+from app.bars_and_restaurants.schemas.cart import CheckoutRequest
 from app.payment import routes
 from app.payment.models import PaymentCard, IdempotencyKey
 from app.payment.order_payments import charge_order, customer_for_payment
@@ -404,3 +407,28 @@ async def test_cart_prices_match_the_promotional_price_charged(
     )
     assert response.status_code == 201, response.text
     assert response.json()["total"] == 15.0
+
+
+@pytest.mark.parametrize("stored_total,retry_total,expected_status", [
+    (None, None, 201), (20.0, 20.0, 201), (None, 20.0, 409), (20.0, None, 409), (20.0, 21.0, 409),
+])
+async def test_checkout_replays_orders_across_versions(
+    client, auth_headers, payer, cart_ready, dpe, stored_total, retry_total, expected_status,
+):
+    def body(total):
+        return DEFERRED_PIX if total is None else {**DEFERRED_PIX, "expected_total": total}
+
+    headers = {**auth_headers, "X-Idempotency-Key": "across-versions"}
+    first = await client.post("/cart/checkout", json=body(stored_total), headers=headers)
+    assert first.status_code == 201, first.text
+    if stored_total is None:
+        legacy = CheckoutRequest(**DEFERRED_PIX).model_dump(mode="json", exclude={"expected_total"})
+        stored = await test_database.fetch_one(IdempotencyKey.__table__.select())
+        assert stored["response_body"]["fingerprint"] == hashlib.sha256(
+            json.dumps(legacy, sort_keys=True).encode()
+        ).hexdigest()
+    retry = await client.post("/cart/checkout", json=body(retry_total), headers=headers)
+    assert retry.status_code == expected_status, retry.text
+    if expected_status == 201:
+        assert retry.json()["order_id"] == first.json()["order_id"]
+    assert len(await test_database.fetch_all(Order.__table__.select())) == 1

@@ -200,7 +200,7 @@ class Smoke:
                 "issuer_id": str((method.get("issuer") or {}).get("id") or "") or None}
 
     async def charge(self, name: str, payment_method: Dict[str, Any], *, email: str,
-                     fee: bool) -> None:
+                     fee: bool, amount: Optional[float] = None) -> None:
         customer = {"name": "Teste Comprador", "email": email, "document": TEST_CPF}
         kwargs: Dict[str, Any] = {"seller_credential": self.credential,
                                   "order_id": f"smoke-{uuid.uuid4().hex[:8]}"}
@@ -208,7 +208,7 @@ class Smoke:
             kwargs["application_fee_cents"] = 0
         self.recorder.last = None
         result = await self.gateway.create_charge(
-            amount=self.amount, currency="BRL", customer=customer,
+            amount=amount or self.amount, currency="BRL", customer=customer,
             payment_method=payment_method, idempotency_key=f"smoke-{uuid.uuid4()}", **kwargs)
         status, body, request_id = self.recorder.last or (0, {}, "-")
         mp = body if isinstance(body, dict) else {}
@@ -223,6 +223,8 @@ class Smoke:
         self.results.append((name, ok, detail))
         sent_email = self.gateway._payer_email(customer, self.seller_token)
         payer = email if sent_email == email else f"{email} (sent as {sent_email})"
+        if payment_method.get("customer_id"):
+            payer = "saved customer"
         sent_fee = "yes" if fee and self.fee_bps else "no"
         print(f"\n[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
               f"    payer={payer} application_fee={sent_fee} request_id={request_id}")
@@ -281,7 +283,7 @@ class Smoke:
             await self.remove_card(customer_id, result["card_id"])
 
     async def saved_pay(self) -> None:
-        """Save a card, then pay with it as the app does and with one change at a time."""
+        """Save a card, then pay with it through the gateway and with one change at a time."""
         customer = {"name": "Teste Comprador", "email": self.payer_email, "document": TEST_CPF}
         customer_id, error = await self.gateway._find_or_create_customer(
             self.seller_token, customer, f"smoke-{uuid.uuid4()}")
@@ -324,13 +326,17 @@ class Smoke:
                   f"has_document={bool((owner.get('identification') or {}).get('number'))} "
                   f"issuer={saved.get('issuer_id')}")
             variants = [
-                ("app", None, payer, True),
-                ("holder", holder, payer, True),
-                ("payer", None, full_payer, True),
-                ("no-issuer", None, payer, False),
-                ("holder+payer", holder, full_payer, True),
+                ("app", None, payer, True, True),
+                ("holder", holder, payer, True, True),
+                ("payer", None, full_payer, True, True),
+                ("no-issuer", None, payer, False, True),
+                ("holder+payer", holder, full_payer, True, True),
             ]
-            for index, (name, cardholder, sent_payer, issuer) in enumerate(variants):
+            if self.fee_bps:
+                variants.append(("no-fee", None, payer, True, False))
+            for index, (name, cardholder, sent_payer, issuer, fee) in enumerate(variants):
+                # A different amount each time, so none looks like a duplicate.
+                amount = round(self.amount + 1 + index, 2)
                 token_body: Dict[str, Any] = {"card_id": saved["card_id"],
                                               "security_code": TEST_CARD["cvv"]}
                 if cardholder:
@@ -340,16 +346,26 @@ class Smoke:
                 if token.status_code not in (200, 201):
                     self.report_saved(name, token, "token refused")
                     continue
+                if name == "app":
+                    # The baseline is the gateway's own request, not a copy of it.
+                    await self.charge("saved/app", {
+                        "type": "card", "token": token.json()["id"],
+                        "payment_method_id": saved["brand"], "customer_id": customer_id,
+                        "issuer_id": saved.get("issuer_id"),
+                    }, email=self.payer_email, fee=True, amount=amount)
+                    continue
                 token_holder = (token.json().get("cardholder") or {}).get("name")
                 body: Dict[str, Any] = {
-                    # A different amount each time, so none looks like a duplicate.
-                    "transaction_amount": round(self.amount + 1 + index, 2),
+                    "transaction_amount": amount,
                     "token": token.json()["id"], "payment_method_id": saved["brand"],
                     "installments": 1, "description": "Dobar smoke", "payer": sent_payer,
                     "external_reference": f"smoke-{uuid.uuid4().hex[:8]}",
                 }
                 if issuer and saved.get("issuer_id"):
                     body["issuer_id"] = saved["issuer_id"]
+                fee_cents = self.gateway._application_fee_cents(round(amount * 100), {})
+                if fee and fee_cents:
+                    body["application_fee"] = round(fee_cents / 100, 2)
                 response = await client.post("/v1/payments", json=body, headers={
                     **headers, "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
                 self.report_saved(name, response, f"token holder={token_holder!r}")
@@ -371,7 +387,8 @@ class Smoke:
         removed = await self.gateway.delete_card(
             customer_id, card_id, seller_credential=self.credential)
         if not removed.get("success"):
-            print("    note: the test card could not be deleted")
+            self.results.append(("cleanup", False, f"test card not deleted: {removed.get('message')}"))
+            print("\n[FAIL] cleanup: the test card could not be deleted")
 
     async def diagnose_customer(self) -> None:
         """Customer creation refused: is it the address or the CPF? Created ones are deleted."""
