@@ -73,6 +73,7 @@ class CheckoutRequest(BaseModel):
     order_type: str = Field(..., description="Order type: delivery, pickup, or dine_in")
     payment_method: str = Field(..., description="Payment method: credit_card, debit_card, pix, etc.")
     defer_payment: bool = False
+    expected_total: Optional[float] = Field(None, ge=0, description="Total shown to the customer; checkout is refused when it differs")
     
     # Optional fields
     tip: Optional[float] = Field(0.0, ge=0, description="Tip amount")

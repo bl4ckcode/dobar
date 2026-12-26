@@ -543,6 +543,7 @@
   "checkout_location_save_cta": "Continue",
   "checkout_location_required": "Tell us where you are to place the order",
   "checkout_location_unavailable": "Could not load the venue location options. Try again",
+  "checkout_total_changed": "The total changed. Go back to your cart and review it before paying.",
   "checkout_location_occupied": "This spot is taken. Choose another one",
   "checkout_location_failed": "Could not save your location. Try again",
   "checkin_active_table": "Table {number}",

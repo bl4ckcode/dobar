@@ -349,3 +349,58 @@ async def test_successful_sync_charge_confirms_pending_order(payer, test_order_i
     order = await test_database.fetch_one(Order.__table__.select().where(Order.id == test_order_in_db["id"]))
     assert order["payment_status"] == "paid"
     assert order["status"] == "confirmed"
+
+
+DEFERRED_PIX = {"order_type": "dine_in", "payment_method": "pix", "defer_payment": True}
+
+
+@pytest.mark.parametrize("shown", [9.5, 19.5, 40.0])
+async def test_checkout_refuses_a_total_the_customer_did_not_see(
+    client, auth_headers, payer, cart_ready, dpe, shown,
+):
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": shown},
+        headers={**auth_headers, "X-Idempotency-Key": "shown-total"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "CART_TOTAL_CHANGED"
+    assert not await test_database.fetch_all(Order.__table__.select())
+    assert await test_database.fetch_all(CartItem.__table__.select())
+    retry = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 20.0},
+        headers={**auth_headers, "X-Idempotency-Key": "shown-total"},
+    )
+    assert retry.status_code == 201, retry.text
+
+
+async def test_checkout_accepts_the_total_before_the_progressive_discount(
+    client, auth_headers, payer, cart_ready, dpe, monkeypatch,
+):
+    from app.bars_and_restaurants.services import discounts
+    monkeypatch.setattr(
+        discounts, "calculate_progressive_discount", AsyncMock(return_value={"percentage": 0.1})
+    )
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 20.0},
+        headers={**auth_headers, "X-Idempotency-Key": "progressive"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["total"] == 18.0
+
+
+async def test_cart_prices_match_the_promotional_price_charged(
+    client, auth_headers, payer, cart_ready, dpe, test_bar_in_db, monkeypatch,
+):
+    from app.bars_and_restaurants.services import cart_service
+    monkeypatch.setattr(cart_service, "database", test_database)
+    monkeypatch.setattr(cart_service.CacheService, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(cart_service.CacheService, "set", AsyncMock())
+    await test_database.execute(MenuItem.__table__.update().values(promotional_price=15))
+    prices = await cart_service.CartService.get_menu_items_from_cache(test_bar_in_db["id"])
+    assert [item["price"] for item in prices.values()] == [15.0]
+    response = await client.post(
+        "/cart/checkout", json={**DEFERRED_PIX, "expected_total": 15.0},
+        headers={**auth_headers, "X-Idempotency-Key": "promotional"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["total"] == 15.0

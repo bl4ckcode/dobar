@@ -29,6 +29,7 @@ class CartUsecase {
     String? tableNumber,
     String? specialInstructions,
     List<String>? activePromotionIds,
+    double? expectedTotal,
   }) {
     return repository.checkout(
       orderType: orderType,
@@ -36,6 +37,7 @@ class CartUsecase {
       tableNumber: tableNumber,
       specialInstructions: specialInstructions,
       activePromotionIds: activePromotionIds,
+      expectedTotal: expectedTotal,
     );
   }
 

@@ -435,6 +435,7 @@
   "checkout_location_save_cta": "Continuar",
   "checkout_location_required": "Indica dónde estás para hacer el pedido",
   "checkout_location_unavailable": "No se pudieron cargar las opciones de ubicación del local. Inténtalo de nuevo",
+  "checkout_total_changed": "El total cambió. Vuelve a tu carrito y revísalo antes de pagar.",
   "checkout_location_occupied": "Este lugar está ocupado. Elige otro",
   "checkout_location_failed": "No se pudo guardar tu ubicación. Inténtalo de nuevo",
   "checkin_active_table": "Mesa {number}",

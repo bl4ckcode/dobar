@@ -17,6 +17,9 @@ Steps:
   pix       one Pix payment with the app's payer data
   save-card saves each of SAVE_CARDS through MercadoPagoGateway.save_card, printing every
             call, then deletes them (the sandbox customer stays). Opt-in: --only save-card
+  saved-pay pays with a typed card, saves it, then pays with the saved card as the app does
+            and with one change at a time. Creates sandbox payments and deletes the card.
+            Opt-in: --only saved-pay
 
 Credentials (env, never printed):
   MP_SELLER_ACCESS_TOKEN   TEST-... access token of a real (production) seller account: its
@@ -120,7 +123,7 @@ def offline_transport() -> httpx.MockTransport:
             return httpx.Response(201, json={"id": "9", "last_four_digits": "6351",
                                              "payment_method": {"id": "master"}})
         if path == "/v1/customers/1-offline/cards/9":
-            return httpx.Response(200, json={"id": "9"})
+            return httpx.Response(200, json={"id": "9", "cardholder": {"name": "APRO"}})
         if path == "/v1/payments":
             body = json.loads(request.content)
             if body.get("application_fee") or body["payer"].get("email", "").endswith("@testuser.com"):
@@ -277,6 +280,93 @@ class Smoke:
         if ok:
             await self.remove_card(customer_id, result["card_id"])
 
+    async def saved_pay(self) -> None:
+        """Save a card, then pay with it as the app does and with one change at a time."""
+        customer = {"name": "Teste Comprador", "email": self.payer_email, "document": TEST_CPF}
+        customer_id, error = await self.gateway._find_or_create_customer(
+            self.seller_token, customer, f"smoke-{uuid.uuid4()}")
+        if error:
+            self.results.append(("customer", False, str(error.get("message"))))
+            return
+        label, number = SAVE_CARDS[0]
+        try:
+            typed = await self.card_token(number, (11, 2030))
+            await self.charge(f"typed/{label}", {"type": "card", **typed},
+                              email=self.payer_email, fee=True)
+            to_save = await self.card_token(number, (11, 2030))
+        except RuntimeError as exc:
+            self.results.append(("tokenize", False, str(exc)))
+            return
+        saved = await self.gateway.save_card(
+            to_save["token"], customer=customer, customer_id=customer_id,
+            idempotency_key=f"smoke-{uuid.uuid4()}", seller_credential=self.credential)
+        if not saved.get("success"):
+            self.results.append(("save", False, str(saved.get("message"))))
+            return
+        try:
+            await self.pay_variants(customer_id, saved)
+        finally:
+            await self.remove_card(customer_id, saved["card_id"])
+
+    async def pay_variants(self, customer_id: str, saved: Dict[str, Any]) -> None:
+        identification = {"type": "CPF", "number": TEST_CPF}
+        holder = {"name": TEST_CARD["holder"], "identification": identification}
+        payer = {"type": "customer", "id": customer_id}
+        full_payer = {**payer, "identification": identification,
+                      "email": self.gateway._customer_email(
+                          {"email": self.payer_email}, self.seller_token)}
+        headers = {"Authorization": f"Bearer {self.seller_token}"}
+        async with self._client() as client:
+            card = (await client.get(f"/v1/customers/{customer_id}/cards/{saved['card_id']}",
+                                     headers=headers)).json()
+            owner = card.get("cardholder") or {}
+            print(f"\nsaved card: holder={owner.get('name')!r} "
+                  f"has_document={bool((owner.get('identification') or {}).get('number'))} "
+                  f"issuer={saved.get('issuer_id')}")
+            variants = [
+                ("app", None, payer, True),
+                ("holder", holder, payer, True),
+                ("payer", None, full_payer, True),
+                ("no-issuer", None, payer, False),
+                ("holder+payer", holder, full_payer, True),
+            ]
+            for index, (name, cardholder, sent_payer, issuer) in enumerate(variants):
+                token_body: Dict[str, Any] = {"card_id": saved["card_id"],
+                                              "security_code": TEST_CARD["cvv"]}
+                if cardholder:
+                    token_body["cardholder"] = cardholder
+                token = await client.post("/v1/card_tokens", json=token_body,
+                                          params={"public_key": self.public_key})
+                if token.status_code not in (200, 201):
+                    self.report_saved(name, token, "token refused")
+                    continue
+                token_holder = (token.json().get("cardholder") or {}).get("name")
+                body: Dict[str, Any] = {
+                    # A different amount each time, so none looks like a duplicate.
+                    "transaction_amount": round(self.amount + 1 + index, 2),
+                    "token": token.json()["id"], "payment_method_id": saved["brand"],
+                    "installments": 1, "description": "Dobar smoke", "payer": sent_payer,
+                    "external_reference": f"smoke-{uuid.uuid4().hex[:8]}",
+                }
+                if issuer and saved.get("issuer_id"):
+                    body["issuer_id"] = saved["issuer_id"]
+                response = await client.post("/v1/payments", json=body, headers={
+                    **headers, "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
+                self.report_saved(name, response, f"token holder={token_holder!r}")
+
+    def report_saved(self, name: str, response: httpx.Response, note: str) -> None:
+        body = response.json()
+        ok = body.get("status") == "approved"
+        causes = "; ".join(f"{c.get('code')}: {c.get('description')}"
+                           for c in body.get("cause") or [] if isinstance(c, dict))
+        detail = (f"HTTP {response.status_code} status={body.get('status')} "
+                  f"detail={body.get('status_detail') or body.get('message')}")
+        if causes:
+            detail += f" | causes: {causes}"
+        self.results.append((f"saved/{name}", ok, detail))
+        print(f"\n[{'PASS' if ok else 'FAIL'}] saved/{name}: {detail}\n    {note} "
+              f"request_id={response.headers.get('x-request-id', '-')}")
+
     async def remove_card(self, customer_id: str, card_id: str) -> None:
         removed = await self.gateway.delete_card(
             customer_id, card_id, seller_credential=self.credential)
@@ -317,7 +407,7 @@ async def run(args: argparse.Namespace) -> int:
         fee_bps = int(os.getenv("MP_APPLICATION_FEE_BPS") or 0)
         if not token:
             sys.exit("Set MP_SELLER_ACCESS_TOKEN (or MP_SELLER_CREDENTIAL + MP_CREDENTIAL_KEYS).")
-        if {"matrix", "save-card"} & args.only and not public_key:
+        if {"matrix", "save-card", "saved-pay"} & args.only and not public_key:
             sys.exit("Card checks need MP_PUBLIC_KEY (the seller's public key).")
 
     smoke = Smoke(transport, token, public_key, fee_bps,
@@ -338,7 +428,7 @@ async def run(args: argparse.Namespace) -> int:
         print("note: this venue is connected with a test account's APP_USR- token; "
               "the Payments API is expected to refuse it. Reconnect it with a real account.")
     print(f"application fee: {fee_bps} bps of R$ {args.amount:.2f}")
-    if not ({"matrix", "pix", "save-card"} & args.only):
+    if not ({"matrix", "pix", "save-card", "saved-pay"} & args.only):
         print("\nSeller identified; no payment checks selected.")
     if "matrix" in args.only:
         await smoke.matrix()
@@ -346,6 +436,8 @@ async def run(args: argparse.Namespace) -> int:
         await smoke.pix()
     if "save-card" in args.only:
         await smoke.save_card()
+    if "saved-pay" in args.only:
+        await smoke.saved_pay()
 
     print("\nSummary")
     for name, ok, detail in smoke.results:
@@ -358,7 +450,7 @@ def main() -> int:
                                      formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="canned answers, no keys")
     parser.add_argument("--only", default="whoami,matrix,pix",
-                        help="comma list of: whoami,matrix,pix,save-card (whoami always runs)")
+                        help="comma list of: whoami,matrix,pix,save-card,saved-pay (whoami always runs)")
     parser.add_argument("--amount", type=float, default=24.73, help="reais, default 24.73")
     args = parser.parse_args()
     args.only = set(args.only.split(","))

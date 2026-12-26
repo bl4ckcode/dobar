@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/bars/domain/repositories/abstract_bar_repository.dart';
 import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
@@ -16,6 +17,8 @@ class MockCartUsecase extends Mock implements CartUsecase {}
 class MockBarRepository extends Mock implements AbstractBarRepository {}
 
 void main() {
+  setUpAll(() => registerFallbackValue(CartSyncRequest(items: const [])));
+
   late CartBloc cartBloc;
   late MockCartUsecase mockCartUsecase;
   late MockBarRepository mockBarRepository;
@@ -207,6 +210,7 @@ void main() {
         tableNumber: any(named: 'tableNumber'),
         specialInstructions: any(named: 'specialInstructions'),
         activePromotionIds: any(named: 'activePromotionIds'),
+        expectedTotal: any(named: 'expectedTotal'),
       ),
     ).thenAnswer((_) async => Right(tCheckoutResult));
 
@@ -218,6 +222,7 @@ void main() {
         tableNumber: '5',
         specialInstructions: 'No ice',
         activePromotionIds: ['promo_1'],
+        expectedTotal: 100,
       ),
     );
 
@@ -231,9 +236,58 @@ void main() {
         tableNumber: '5',
         specialInstructions: 'No ice',
         activePromotionIds: ['promo_1'],
+        expectedTotal: 100,
       ),
     ).called(1);
 
     expect(cartBloc.state, isA<CheckoutSuccess>());
+  });
+
+  test('a changed total is reported and the cart is sent again', () async {
+    when(
+      () => mockCartUsecase.getPendingCheckout(),
+    ).thenAnswer((_) async => const Right(null));
+    when(
+      () => mockCartUsecase.getCart(),
+    ).thenAnswer((_) async => Right(tCartModel));
+    when(
+      () => mockCartUsecase.syncCart(any()),
+    ).thenAnswer((_) async => Right(tCartModel));
+    when(
+      () => mockCartUsecase.checkout(
+        orderType: any(named: 'orderType'),
+        paymentMethod: any(named: 'paymentMethod'),
+        tableNumber: any(named: 'tableNumber'),
+        specialInstructions: any(named: 'specialInstructions'),
+        activePromotionIds: any(named: 'activePromotionIds'),
+        expectedTotal: any(named: 'expectedTotal'),
+      ),
+    ).thenAnswer(
+      (_) async => const Left(
+        ServerFailure(
+          'Checkout failed',
+          409,
+          details: {'error_code': 'CART_TOTAL_CHANGED'},
+        ),
+      ),
+    );
+    cartBloc.add(const LoadCart());
+    await cartBloc.stream.firstWhere((s) => s is CartLoaded && !s.isLoading);
+    cartBloc.add(const SyncCart());
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+
+    final error = cartBloc.stream.firstWhere((s) => s is CartError);
+    cartBloc.add(
+      const Checkout(
+        orderType: 'dine_in',
+        paymentMethod: 'pix',
+        expectedTotal: 91.8,
+      ),
+    );
+    expect((await error as CartError).totalChanged, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+
+    expect(cartBloc.state, isA<CartLoaded>());
+    verify(() => mockCartUsecase.syncCart(any())).called(2);
   });
 }

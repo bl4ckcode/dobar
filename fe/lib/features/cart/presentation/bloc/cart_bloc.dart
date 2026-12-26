@@ -609,12 +609,23 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       tableNumber: event.tableNumber,
       specialInstructions: event.specialInstructions,
       activePromotionIds: event.activePromotionIds,
+      expectedTotal: event.expectedTotal,
     );
     result.fold(
       (failure) {
-        emit(CartError(message: failure.errorMessage));
+        final totalChanged =
+            failure is ServerFailure &&
+            failure.details['error_code'] == 'CART_TOTAL_CHANGED';
+        emit(
+          CartError(message: failure.errorMessage, totalChanged: totalChanged),
+        );
         if (currentLoadedState != null) {
           emit(currentLoadedState);
+        }
+        if (totalChanged) {
+          // Send this cart again even though it did not change here.
+          _lastSyncRequest = null;
+          add(const SyncCart());
         }
       },
       (checkoutResult) {

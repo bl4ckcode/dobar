@@ -297,6 +297,7 @@ The following codes were added for backend-specific scenarios:
 |------|------|-------------|
 | `CART_ITEM_NOT_FOUND` | 404 | Specific cart item not found |
 | `CART_EMPTY` | 400 | Checkout attempted with empty cart |
+| `CART_TOTAL_CHANGED` | 409 | The stored cart costs something other than the `expected_total` sent to checkout; no order is created |
 
 ### Gateway Error Mapping
 The backend includes built-in mapping for:
