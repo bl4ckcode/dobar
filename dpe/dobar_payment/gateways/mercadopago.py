@@ -113,6 +113,9 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected, received)
 
 
+# A saved card's customer (2002) or the card itself (2010) no longer exists in the seller's
+# account. 2010 "Card not found" is undocumented; seen in the sandbox on 2026-12-27.
+_SAVED_CARD_GONE = {"2002", "2010"}
 _LOG_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOG_ERROR_CODE = re.compile(r"[a-z0-9_]{1,40}")
 
@@ -194,6 +197,16 @@ class MercadoPagoGateway(PaymentGateway):
 
     def _seller_token(self, kwargs: Dict[str, Any]) -> str:
         return str(self.open_credential(kwargs.get("seller_credential"))["access_token"])
+
+    @staticmethod
+    def _cause_codes(response: httpx.Response) -> Set[str]:
+        try:
+            causes = response.json().get("cause") or []
+        except (ValueError, AttributeError):
+            return set()
+        if not isinstance(causes, list):
+            return set()
+        return {str(c.get("code")) for c in causes if isinstance(c, dict)}
 
     def _provider_error(self, response: httpx.Response) -> Dict[str, Any]:
         status = response.status_code
@@ -566,7 +579,9 @@ class MercadoPagoGateway(PaymentGateway):
                 "yes" if fee_cents else "no",
             )
             error = self._provider_error(response)
-            if response.status_code == 404 and payer_kind == "saved_customer":
+            if payer_kind == "saved_customer" and (
+                response.status_code == 404 or self._cause_codes(response) & _SAVED_CARD_GONE
+            ):
                 return self._error(
                     "Saved card is no longer available; enter the card again",
                     error_code="VALIDATION_ERROR",

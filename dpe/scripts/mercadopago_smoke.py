@@ -17,8 +17,11 @@ Steps:
   pix       one Pix payment with the app's payer data
   save-card saves each of SAVE_CARDS through MercadoPagoGateway.save_card, printing every
             call, then deletes them (the sandbox customer stays). Opt-in: --only save-card
-  saved-pay pays with a typed card, saves it, then pays with the saved card as the app does
-            and with one change at a time. Creates sandbox payments and deletes the card.
+  saved-pay pays with typed cards (the older test card is the control: it is known to pay),
+            then saves each of SAVE_CARDS and pays with it as the app does, as Mercado Pago's
+            guide does, and with one change at a time. Ends with what the results mean.
+            Creates sandbox payments and deletes the cards, then pays with a deleted one to
+            show the error the app gets for a card gone at Mercado Pago.
             Opt-in: --only saved-pay
 
 Credentials (env, never printed):
@@ -74,6 +77,9 @@ TEST_CPF = "12345678909"
 # The homologation test buyer (user 3946426854), whose address the app sends. A payment names
 # its buyer by email; Mercado Pago takes no user id there.
 APP_EMAIL = "test_user_1685351084628373342@testuser.com"
+# Saving steps delete their cards, so they need a buyer of their own: with APP_EMAIL they would
+# share the app's customer in this seller account and could delete a card the app has stored.
+SAVER_EMAIL = "test_user_9000000001@testuser.com"
 CLEAN_EMAIL = "dobar.smoke.buyer@example.com"
 
 
@@ -130,7 +136,7 @@ def offline_transport() -> httpx.MockTransport:
                 return httpx.Response(400, json={
                     "message": "Invalid users involved", "error": "bad_request", "status": 400,
                     "cause": [{"code": 2034, "description": "Invalid users involved"}]})
-            if body["payment_method_id"] == "pix":
+            if body.get("payment_method_id") == "pix":
                 return httpx.Response(201, json={"id": 2, "status": "pending", "status_detail":
                                                  "pending_waiting_transfer",
                                                  "point_of_interaction": {"transaction_data": {}}})
@@ -158,6 +164,7 @@ class Smoke:
         )
         self.credential = self.gateway.seal_credential({"access_token": seller_token})
         self.results: List[Tuple[str, bool, str]] = []
+        self.waiting: set[str] = set()  # still in_process: neither approved nor refused
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=API_BASE, timeout=20, transport=self.recorder)
@@ -211,7 +218,10 @@ class Smoke:
             amount=amount or self.amount, currency="BRL", customer=customer,
             payment_method=payment_method, idempotency_key=f"smoke-{uuid.uuid4()}", **kwargs)
         status, body, request_id = self.recorder.last or (0, {}, "-")
+        body = await self.settled(body)
         mp = body if isinstance(body, dict) else {}
+        if mp.get("status") == "in_process":
+            self.waiting.add(name)
         ok = result.get("status") != "error" and mp.get("status") in ("approved", "pending")
         causes = "; ".join(f"{c.get('code')}: {c.get('description')}"
                            for c in mp.get("cause") or [] if isinstance(c, dict))
@@ -226,8 +236,32 @@ class Smoke:
         if payment_method.get("customer_id"):
             payer = "saved customer"
         sent_fee = "yes" if fee and self.fee_bps else "no"
-        print(f"\n[{'PASS' if ok else 'FAIL'}] {name}: {detail}\n"
+        print(f"\n[{self.mark(name, ok)}] {name}: {detail}\n"
               f"    payer={payer} application_fee={sent_fee} request_id={request_id}")
+
+    def mark(self, name: str, ok: bool) -> str:
+        return "PASS" if ok else "WAIT" if name in self.waiting else "FAIL"
+
+    async def settled(self, body: Any) -> Any:
+        """Re-read an in_process payment for a few seconds: the sandbox may still decide.
+
+        A failed read keeps the last known answer, so the payment is reported as WAIT.
+        """
+        async with self._client() as client:
+            for _ in range(5):
+                if not isinstance(body, dict) or body.get("status") != "in_process":
+                    break
+                await asyncio.sleep(2)
+                try:
+                    response = await client.get(
+                        f"/v1/payments/{body.get('id')}",
+                        headers={"Authorization": f"Bearer {self.seller_token}"})
+                    if response.status_code != 200:
+                        break
+                    body = response.json()
+                except (httpx.HTTPError, ValueError):
+                    break
+        return body
 
     async def matrix(self) -> None:
         variants = [("app", self.payer_email, True), ("no-fee", self.payer_email, False),
@@ -246,7 +280,7 @@ class Smoke:
 
     async def save_card(self) -> None:
         """Find or create the buyer once, then save each card through the gateway."""
-        customer = {"name": "Teste Comprador", "email": self.payer_email, "document": TEST_CPF}
+        customer = {"name": "Teste Comprador", "email": SAVER_EMAIL, "document": TEST_CPF}
         self.recorder.calls.clear()
         customer_id, error = await self.gateway._find_or_create_customer(
             self.seller_token, customer, f"smoke-{uuid.uuid4()}")
@@ -284,49 +318,150 @@ class Smoke:
 
     async def saved_pay(self) -> None:
         """Save a card, then pay with it through the gateway and with one change at a time."""
-        customer = {"name": "Teste Comprador", "email": self.payer_email, "document": TEST_CPF}
+        customer = {"name": "Teste Comprador", "email": SAVER_EMAIL, "document": TEST_CPF}
         customer_id, error = await self.gateway._find_or_create_customer(
             self.seller_token, customer, f"smoke-{uuid.uuid4()}")
         if error:
             self.results.append(("customer", False, str(error.get("message"))))
             return
-        label, number = SAVE_CARDS[0]
-        try:
-            typed = await self.card_token(number, (11, 2030))
-            await self.charge(f"typed/{label}", {"type": "card", **typed},
-                              email=self.payer_email, fee=True)
-            to_save = await self.card_token(number, (11, 2030))
-        except RuntimeError as exc:
-            self.results.append(("tokenize", False, str(exc)))
-            return
-        saved = await self.gateway.save_card(
-            to_save["token"], customer=customer, customer_id=customer_id,
-            idempotency_key=f"smoke-{uuid.uuid4()}", seller_credential=self.credential)
-        if not saved.get("success"):
-            self.results.append(("save", False, str(saved.get("message"))))
-            return
-        try:
-            await self.pay_variants(customer_id, saved)
-        finally:
-            await self.remove_card(customer_id, saved["card_id"])
+        # The older card is the control: it paid before, though it cannot be saved. Without
+        # it, a 500 on the newer cards looks the same as Mercado Pago being down.
+        await self.typed_pay("control-6351", TEST_CARD["number"], None)
+        for label, number in SAVE_CARDS:
+            await self.typed_pay(label, number, (11, 2030))
+            try:
+                to_save = await self.card_token(number, (11, 2030))
+            except RuntimeError as exc:
+                self.results.append((f"save/{label}", False, str(exc)))
+                continue
+            saved = await self.gateway.save_card(
+                to_save["token"], customer=customer, customer_id=customer_id,
+                idempotency_key=f"smoke-{uuid.uuid4()}", seller_credential=self.credential)
+            if not saved.get("success"):
+                self.results.append((f"save/{label}", False, str(saved.get("message"))))
+                continue
+            try:
+                await self.pay_variants(label, customer_id, saved)
+            finally:
+                await self.remove_card(customer_id, saved["card_id"])
+        await self.deleted_card_probe(customer, customer_id)
+        print(f"\nReading: {self.saved_pay_verdict()}")
 
-    async def pay_variants(self, customer_id: str, saved: Dict[str, Any]) -> None:
+    async def deleted_card_probe(self, customer: Dict[str, Any], customer_id: str) -> None:
+        """Does saving a card twice share one id, and what does paying with a deleted one say?
+
+        Information only: it adds a result only when it cannot run or clean up.
+        """
+        label, number = SAVE_CARDS[1]
+        cards: List[Dict[str, Any]] = []
+        try:
+            for _ in range(2):
+                typed = await self.card_token(number, (11, 2030))
+                saved = await self.gateway.save_card(
+                    typed["token"], customer=customer, customer_id=customer_id,
+                    idempotency_key=f"smoke-{uuid.uuid4()}", seller_credential=self.credential)
+                if not saved.get("success"):
+                    raise RuntimeError(f"save refused: {saved.get('message')}")
+                cards.append(saved)
+        except (RuntimeError, httpx.HTTPError) as exc:
+            self.results.append(("probe", False, str(exc) or type(exc).__name__))
+        finally:
+            removed = [await self.remove_card(customer_id, card_id)
+                       for card_id in {card["card_id"] for card in cards}]
+        if len(cards) < 2:
+            return
+        same = cards[0]["card_id"] == cards[1]["card_id"]
+        print(f"\n[INFO] {label} saved twice: {'the SAME card id' if same else 'two card ids'}")
+        if not all(removed):
+            print("[INFO] deleted card: not tested, its deletion was not confirmed")
+            return
+        try:
+            async with self._client() as client:
+                token = await client.post(
+                    "/v1/card_tokens", params={"public_key": self.public_key},
+                    json={"card_id": cards[0]["card_id"], "security_code": TEST_CARD["cvv"]})
+        except httpx.HTTPError as exc:
+            self.results.append(("probe", False, f"token request failed: {type(exc).__name__}"))
+            return
+        if token.status_code not in (200, 201):
+            print(f"[INFO] deleted card: token refused, HTTP {token.status_code}")
+            return
+        self.recorder.calls.clear()
+        result = await self.gateway.create_charge(
+            amount=round(self.amount + 9, 2), currency="BRL", customer=customer,
+            payment_method={"type": "card", "token": token.json()["id"],
+                            "payment_method_id": cards[0]["brand"], "customer_id": customer_id,
+                            "issuer_id": cards[0].get("issuer_id")},
+            idempotency_key=f"smoke-{uuid.uuid4()}", order_id=f"smoke-{uuid.uuid4().hex[:8]}",
+            seller_credential=self.credential)
+        provider = self.recorder.calls[-1] if self.recorder.calls else "no provider answer"
+        print(f"[INFO] deleted card: {provider}\n"
+              f"       the app gets: {result.get('error_code') or result.get('status')}: "
+              f"{result.get('message') or '-'}")
+
+    async def typed_pay(self, label: str, number: str, expiry: Optional[Tuple[int, int]]) -> None:
+        try:
+            typed = await self.card_token(number, expiry)
+        except RuntimeError as exc:
+            self.results.append((f"typed/{label}", False, str(exc)))
+            print(f"\n[FAIL] typed/{label}: {exc}")
+            return
+        await self.charge(f"typed/{label}", {"type": "card", **typed},
+                          email=self.payer_email, fee=True)
+
+    def saved_pay_verdict(self) -> str:
+        passed = {name: ok for name, ok, _ in self.results}
+        if not any(ok or name in self.waiting for name, ok in passed.items()
+                   if name.startswith(("typed/", "saved/"))):
+            return ("no payment passed, not even the control card, so this run says nothing "
+                    "about saved cards. Retry later, or send Mercado Pago the control's "
+                    "request_id.")
+        lines = []
+        for label, _ in SAVE_CARDS:
+            saved = {n.rsplit("/", 1)[1]: ok for n, ok in passed.items()
+                     if n.startswith(f"saved/{label}/")}
+            works = [n for n, ok in saved.items() if ok]
+            if not saved:
+                lines.append(f"{label}: not saved, so not tested.")
+            elif saved.get("app"):
+                lines.append(f"{label}: the app's saved-card request works with these keys.")
+            elif works and f"saved/{label}/app" in self.waiting:
+                lines.append(f"{label}: the app's request is still in process; these pass: "
+                             f"{', '.join(works)}.")
+            elif works:
+                lines.append(f"{label}: the app's request fails, but these pass: "
+                             f"{', '.join(works)}.")
+            elif any(f"saved/{label}/{n}" in self.waiting for n in saved):
+                lines.append(f"{label}: saved-card payments are still in process.")
+            elif f"typed/{label}" in self.waiting:
+                lines.append(f"{label}: refused when saved; typed is still in process, so this "
+                             "does not say which one is at fault.")
+            elif not passed.get(f"typed/{label}"):
+                lines.append(f"{label}: fails typed as well as saved: the card, not the saving.")
+            else:
+                lines.append(f"{label}: pays typed, but no saved-card request passes.")
+        return "\n         ".join(lines)
+
+    async def pay_variants(self, label: str, customer_id: str, saved: Dict[str, Any]) -> None:
         identification = {"type": "CPF", "number": TEST_CPF}
         holder = {"name": TEST_CARD["holder"], "identification": identification}
         payer = {"type": "customer", "id": customer_id}
         full_payer = {**payer, "identification": identification,
                       "email": self.gateway._customer_email(
-                          {"email": self.payer_email}, self.seller_token)}
+                          {"email": SAVER_EMAIL}, self.seller_token)}
         headers = {"Authorization": f"Bearer {self.seller_token}"}
         async with self._client() as client:
             card = (await client.get(f"/v1/customers/{customer_id}/cards/{saved['card_id']}",
                                      headers=headers)).json()
             owner = card.get("cardholder") or {}
-            print(f"\nsaved card: holder={owner.get('name')!r} "
+            print(f"\nsaved card {label}: holder={owner.get('name')!r} "
+                  f"live_mode={card.get('live_mode')} "
                   f"has_document={bool((owner.get('identification') or {}).get('number'))} "
                   f"issuer={saved.get('issuer_id')}")
             variants = [
                 ("app", None, payer, True, True),
+                # Mercado Pago's guide: amount, token, installments and customer, nothing else.
+                ("guide", None, payer, False, False),
                 ("holder", holder, payer, True, True),
                 ("payer", None, full_payer, True, True),
                 ("no-issuer", None, payer, False, True),
@@ -344,23 +479,29 @@ class Smoke:
                 token = await client.post("/v1/card_tokens", json=token_body,
                                           params={"public_key": self.public_key})
                 if token.status_code not in (200, 201):
-                    self.report_saved(name, token, "token refused")
+                    await self.report_saved(f"{label}/{name}", token, "token refused")
                     continue
                 if name == "app":
                     # The baseline is the gateway's own request, not a copy of it.
-                    await self.charge("saved/app", {
+                    await self.charge(f"saved/{label}/app", {
                         "type": "card", "token": token.json()["id"],
                         "payment_method_id": saved["brand"], "customer_id": customer_id,
                         "issuer_id": saved.get("issuer_id"),
                     }, email=self.payer_email, fee=True, amount=amount)
                     continue
-                token_holder = (token.json().get("cardholder") or {}).get("name")
+                made = token.json()
+                note = (f"token holder={(made.get('cardholder') or {}).get('name')!r} "
+                        f"live_mode={made.get('live_mode')} "
+                        f"card_id_matches={str(made.get('card_id')) == str(saved['card_id'])}")
                 body: Dict[str, Any] = {
                     "transaction_amount": amount,
                     "token": token.json()["id"], "payment_method_id": saved["brand"],
                     "installments": 1, "description": "Dobar smoke", "payer": sent_payer,
                     "external_reference": f"smoke-{uuid.uuid4().hex[:8]}",
                 }
+                if name == "guide":
+                    body = {k: body[k] for k in
+                            ("transaction_amount", "token", "installments", "payer")}
                 if issuer and saved.get("issuer_id"):
                     body["issuer_id"] = saved["issuer_id"]
                 fee_cents = self.gateway._application_fee_cents(round(amount * 100), {})
@@ -368,11 +509,13 @@ class Smoke:
                     body["application_fee"] = round(fee_cents / 100, 2)
                 response = await client.post("/v1/payments", json=body, headers={
                     **headers, "X-Idempotency-Key": f"smoke-{uuid.uuid4()}"})
-                self.report_saved(name, response, f"token holder={token_holder!r}")
+                await self.report_saved(f"{label}/{name}", response, note)
 
-    def report_saved(self, name: str, response: httpx.Response, note: str) -> None:
-        body = response.json()
+    async def report_saved(self, name: str, response: httpx.Response, note: str) -> None:
+        body = await self.settled(response.json())
         ok = body.get("status") == "approved"
+        if body.get("status") == "in_process":
+            self.waiting.add(f"saved/{name}")
         causes = "; ".join(f"{c.get('code')}: {c.get('description')}"
                            for c in body.get("cause") or [] if isinstance(c, dict))
         detail = (f"HTTP {response.status_code} status={body.get('status')} "
@@ -380,15 +523,17 @@ class Smoke:
         if causes:
             detail += f" | causes: {causes}"
         self.results.append((f"saved/{name}", ok, detail))
-        print(f"\n[{'PASS' if ok else 'FAIL'}] saved/{name}: {detail}\n    {note} "
+        print(f"\n[{self.mark(f'saved/{name}', ok)}] saved/{name}: {detail}\n    {note} "
               f"request_id={response.headers.get('x-request-id', '-')}")
 
-    async def remove_card(self, customer_id: str, card_id: str) -> None:
+    async def remove_card(self, customer_id: str, card_id: str) -> bool:
         removed = await self.gateway.delete_card(
             customer_id, card_id, seller_credential=self.credential)
         if not removed.get("success"):
             self.results.append(("cleanup", False, f"test card not deleted: {removed.get('message')}"))
             print("\n[FAIL] cleanup: the test card could not be deleted")
+            return False
+        return True
 
     async def diagnose_customer(self) -> None:
         """Customer creation refused: is it the address or the CPF? Created ones are deleted."""
@@ -458,7 +603,7 @@ async def run(args: argparse.Namespace) -> int:
 
     print("\nSummary")
     for name, ok, detail in smoke.results:
-        print(f"  {'PASS' if ok else 'FAIL'}  {name:12} {detail}")
+        print(f"  {smoke.mark(name, ok)}  {name:32} {detail}")
     return 0 if all(ok for _, ok, _ in smoke.results) else 1
 
 
@@ -471,6 +616,9 @@ def main() -> int:
     parser.add_argument("--amount", type=float, default=24.73, help="reais, default 24.73")
     args = parser.parse_args()
     args.only = set(args.only.split(","))
+    unknown = args.only - {"whoami", "matrix", "pix", "save-card", "saved-pay"}
+    if unknown:
+        parser.error(f"unknown --only step: {', '.join(sorted(unknown))}")
     return asyncio.run(run(args))
 
 
