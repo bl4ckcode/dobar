@@ -448,9 +448,13 @@ async def test_refused_charge_logs_the_accounts_involved(
     assert email not in caplog.text and f"{token} " not in caplog.text.replace(expected, "")
 
 
-async def test_unknown_saved_customer_asks_for_the_card_again():
-    missing = {"error": "not_found", "cause": [{"code": 2002}]}
-    gateway, _ = make_gateway([httpx.Response(404, json=missing)])
+@pytest.mark.parametrize("status, error, code", [
+    (404, "not_found", 2002),  # the customer is gone
+    (400, "bad_request", 2010),  # the card is gone
+])
+async def test_missing_saved_card_asks_for_the_card_again(status, error, code):
+    missing = {"error": error, "cause": [{"code": code}]}
+    gateway, _ = make_gateway([httpx.Response(status, json=missing)])
     result = await gateway.create_charge(
         amount=10.0, currency="BRL", customer=CUSTOMER, idempotency_key="k",
         payment_method={"type": "card", "token": "tok", "payment_method_id": "master",
@@ -459,3 +463,15 @@ async def test_unknown_saved_customer_asks_for_the_card_again():
     )
     assert result["status"] == "error" and result["error_code"] == "VALIDATION_ERROR"
     assert "enter the card again" in result["message"]
+
+
+@pytest.mark.parametrize("card, code", [({"customer_id": "cus-1"}, 2034), ({}, 2010)])
+async def test_other_refusals_do_not_blame_the_saved_card(card, code):
+    refusal = {"error": "bad_request", "cause": [{"code": code}]}
+    gateway, _ = make_gateway([httpx.Response(400, json=refusal)])
+    result = await gateway.create_charge(
+        amount=10.0, currency="BRL", customer=CUSTOMER, idempotency_key="k",
+        payment_method={"type": "card", "token": "tok", "payment_method_id": "master", **card},
+        seller_credential=sealed(gateway),
+    )
+    assert result["message"] == "Mercado Pago rejected payment data"
