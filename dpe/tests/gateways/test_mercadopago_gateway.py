@@ -451,6 +451,7 @@ async def test_refused_charge_logs_the_accounts_involved(
 @pytest.mark.parametrize("status, error, code", [
     (404, "not_found", 2002),  # the customer is gone
     (400, "bad_request", 2010),  # the card is gone
+    (400, "bad_request", 2002),  # the cause alone is enough
 ])
 async def test_missing_saved_card_asks_for_the_card_again(status, error, code):
     missing = {"error": error, "cause": [{"code": code}]}

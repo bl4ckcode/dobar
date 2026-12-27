@@ -243,18 +243,24 @@ class Smoke:
         return "PASS" if ok else "WAIT" if name in self.waiting else "FAIL"
 
     async def settled(self, body: Any) -> Any:
-        """Re-read an in_process payment for a few seconds: the sandbox may still decide."""
+        """Re-read an in_process payment for a few seconds: the sandbox may still decide.
+
+        A failed read keeps the last known answer, so the payment is reported as WAIT.
+        """
         async with self._client() as client:
             for _ in range(5):
                 if not isinstance(body, dict) or body.get("status") != "in_process":
                     break
                 await asyncio.sleep(2)
-                response = await client.get(
-                    f"/v1/payments/{body.get('id')}",
-                    headers={"Authorization": f"Bearer {self.seller_token}"})
-                if response.status_code != 200:
+                try:
+                    response = await client.get(
+                        f"/v1/payments/{body.get('id')}",
+                        headers={"Authorization": f"Bearer {self.seller_token}"})
+                    if response.status_code != 200:
+                        break
+                    body = response.json()
+                except (httpx.HTTPError, ValueError):
                     break
-                body = response.json()
         return body
 
     async def matrix(self) -> None:
@@ -357,18 +363,26 @@ class Smoke:
                 if not saved.get("success"):
                     raise RuntimeError(f"save refused: {saved.get('message')}")
                 cards.append(saved)
-        except RuntimeError as exc:
-            self.results.append(("probe", False, str(exc)))
-        for card_id in {card["card_id"] for card in cards}:
-            await self.remove_card(customer_id, card_id)
+        except (RuntimeError, httpx.HTTPError) as exc:
+            self.results.append(("probe", False, str(exc) or type(exc).__name__))
+        finally:
+            removed = [await self.remove_card(customer_id, card_id)
+                       for card_id in {card["card_id"] for card in cards}]
         if len(cards) < 2:
             return
         same = cards[0]["card_id"] == cards[1]["card_id"]
         print(f"\n[INFO] {label} saved twice: {'the SAME card id' if same else 'two card ids'}")
-        async with self._client() as client:
-            token = await client.post("/v1/card_tokens", params={"public_key": self.public_key},
-                                      json={"card_id": cards[0]["card_id"],
-                                            "security_code": TEST_CARD["cvv"]})
+        if not all(removed):
+            print("[INFO] deleted card: not tested, its deletion was not confirmed")
+            return
+        try:
+            async with self._client() as client:
+                token = await client.post(
+                    "/v1/card_tokens", params={"public_key": self.public_key},
+                    json={"card_id": cards[0]["card_id"], "security_code": TEST_CARD["cvv"]})
+        except httpx.HTTPError as exc:
+            self.results.append(("probe", False, f"token request failed: {type(exc).__name__}"))
+            return
         if token.status_code not in (200, 201):
             print(f"[INFO] deleted card: token refused, HTTP {token.status_code}")
             return
@@ -380,7 +394,10 @@ class Smoke:
                             "issuer_id": cards[0].get("issuer_id")},
             idempotency_key=f"smoke-{uuid.uuid4()}", order_id=f"smoke-{uuid.uuid4().hex[:8]}",
             seller_credential=self.credential)
-        print(f"[INFO] deleted card: {(self.recorder.calls or [result])[-1]}")
+        provider = self.recorder.calls[-1] if self.recorder.calls else "no provider answer"
+        print(f"[INFO] deleted card: {provider}\n"
+              f"       the app gets: {result.get('error_code') or result.get('status')}: "
+              f"{result.get('message') or '-'}")
 
     async def typed_pay(self, label: str, number: str, expiry: Optional[Tuple[int, int]]) -> None:
         try:
@@ -408,6 +425,9 @@ class Smoke:
                 lines.append(f"{label}: not saved, so not tested.")
             elif saved.get("app"):
                 lines.append(f"{label}: the app's saved-card request works with these keys.")
+            elif works and f"saved/{label}/app" in self.waiting:
+                lines.append(f"{label}: the app's request is still in process; these pass: "
+                             f"{', '.join(works)}.")
             elif works:
                 lines.append(f"{label}: the app's request fails, but these pass: "
                              f"{', '.join(works)}.")
@@ -506,12 +526,14 @@ class Smoke:
         print(f"\n[{self.mark(f'saved/{name}', ok)}] saved/{name}: {detail}\n    {note} "
               f"request_id={response.headers.get('x-request-id', '-')}")
 
-    async def remove_card(self, customer_id: str, card_id: str) -> None:
+    async def remove_card(self, customer_id: str, card_id: str) -> bool:
         removed = await self.gateway.delete_card(
             customer_id, card_id, seller_credential=self.credential)
         if not removed.get("success"):
             self.results.append(("cleanup", False, f"test card not deleted: {removed.get('message')}"))
             print("\n[FAIL] cleanup: the test card could not be deleted")
+            return False
+        return True
 
     async def diagnose_customer(self) -> None:
         """Customer creation refused: is it the address or the CPF? Created ones are deleted."""
