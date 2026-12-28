@@ -520,6 +520,39 @@ void main() {
     expect(page.polls, afterExpiry);
   });
 
+  testWidgets('a card still in review is not reported as an expired Pix', (
+    tester,
+  ) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    // Mercado Pago's in_process: the card may still be approved later.
+    final pending = Transaction.fromJson({
+      'payment_id': 'pay_card',
+      'order_id': 1397,
+      'status': 'pending',
+      'amount': 98.26,
+      'created_at': '2026-12-27T20:46:30Z',
+    });
+    var polls = 0;
+    when(
+      () => page.usecase.processPayment(any()),
+    ).thenAnswer((_) async => Right(pending));
+    when(() => page.usecase.checkPaymentStatus(any())).thenAnswer((_) async {
+      polls++;
+      return Right(pending);
+    });
+    await page.open();
+    await page.addCard(save: false);
+    await page.pay();
+    await page.finishCheckout();
+    await page.wait(95);
+
+    expect(find.textContaining("couldn't confirm"), findsOneWidget);
+    expect(find.textContaining('timed out'), findsNothing);
+    expect(polls, 30);
+    await page.wait(10);
+    expect(polls, 30);
+  });
+
   testWidgets('an order costing more than the screen shows is not charged', (
     tester,
   ) async {
