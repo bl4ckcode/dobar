@@ -1206,14 +1206,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
   }
 
-  /// Gives up on a pending charge. When the last checks failed the payment may
-  /// have gone through, so the customer is not told to simply pay again.
+  /// Gives up on a pending charge. A card still in review, or a charge whose last
+  /// checks failed, may go through later, so the customer is not told to simply
+  /// pay again. Only an expired Pix is safe to retry.
   void _stopWaitingForPayment() {
     _pixPollTimer?.cancel();
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
     final bloc = context.read<PaymentBloc>();
-    final unconfirmed = bloc.state.failedStatusChecks > 0;
+    final unconfirmed =
+        _currentPixPayment == null || bloc.state.failedStatusChecks > 0;
     if (_pixModalOpen) {
       Navigator.of(context, rootNavigator: true).pop(PixPaymentResult.timeout);
     }
