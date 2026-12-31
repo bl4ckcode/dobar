@@ -12,26 +12,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 typedef OrderStatusSourceFactory =
     Future<OrderStatusSource?> Function(int orderId);
 
-/// A status transition of the active order, used for in-app notifications.
-class ActiveOrderChange extends Equatable {
-  final int orderId;
-  final OrderStatus from;
-  final OrderStatus to;
-
-  /// Distinguishes repeated identical transitions (e.g. two orders in a row).
-  final int sequence;
-
-  const ActiveOrderChange({
-    required this.orderId,
-    required this.from,
-    required this.to,
-    required this.sequence,
-  });
-
-  @override
-  List<Object?> get props => [orderId, from, to, sequence];
-}
-
 class ActiveOrderState extends Equatable {
   /// The customer's most recent in-progress order, if any.
   final OrderModel? order;
@@ -42,29 +22,32 @@ class ActiveOrderState extends Equatable {
   /// Whether updates arrive in real time (otherwise they are polled).
   final bool isLive;
 
-  final ActiveOrderChange? lastChange;
+  final int unseenUpdates;
 
   const ActiveOrderState({
     this.order,
     this.status,
     this.isLive = false,
-    this.lastChange,
+    this.unseenUpdates = 0,
   });
 
   /// True while the order should be surfaced (shortcut balloon).
   bool get hasActiveOrder => order != null && (status?.isActive ?? false);
 
+  bool get showsBadge =>
+      hasActiveOrder || (order != null && status != null && unseenUpdates > 0);
+
   ActiveOrderState copyWith({
     OrderModel? order,
     OrderStatus? status,
     bool? isLive,
-    ActiveOrderChange? lastChange,
+    int? unseenUpdates,
   }) {
     return ActiveOrderState(
       order: order ?? this.order,
       status: status ?? this.status,
       isLive: isLive ?? this.isLive,
-      lastChange: lastChange ?? this.lastChange,
+      unseenUpdates: unseenUpdates ?? this.unseenUpdates,
     );
   }
 
@@ -74,17 +57,14 @@ class ActiveOrderState extends Equatable {
     order?.updatedAt,
     status,
     isLive,
-    lastChange,
+    unseenUpdates,
   ];
 }
 
 /// App-wide watcher for the customer's in-progress order.
 ///
 /// Status changes arrive over the order WebSocket (`/ws/orders/{id}/status`);
-/// while it is not connected the order is polled. Each transition is exposed
-/// as [ActiveOrderState.lastChange] so the app can notify the customer from
-/// any screen, and [ActiveOrderState.hasActiveOrder] drives the shortcut back
-/// to the tracking page.
+/// while it is not connected the order is polled.
 class ActiveOrderCubit extends Cubit<ActiveOrderState> {
   final OrderUsecase orderUsecase;
   final OrderStatusSourceFactory sourceFactory;
@@ -99,7 +79,6 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
   StreamSubscription<OrderStatusUpdate>? _updatesSub;
   StreamSubscription<WebSocketState>? _connectionSub;
   Timer? _pollTimer;
-  int _sequence = 0;
   int _generation = 0;
 
   ActiveOrderCubit({
@@ -137,7 +116,7 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
       }
       if (active != null) {
         trackOrder(active);
-      } else if (state.order != null && !(state.status?.isActive ?? false)) {
+      } else if (state.order != null && !state.showsBadge) {
         _stopWatching();
         emit(const ActiveOrderState());
       }
@@ -157,6 +136,11 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
     _stopWatching();
     emit(ActiveOrderState(order: order, status: status));
     if (status.isActive) _watch(order.id);
+  }
+
+  void markSeen(int orderId) {
+    if (isClosed || state.order?.id != orderId) return;
+    emit(state.copyWith(unseenUpdates: 0));
   }
 
   /// Forgets the active order (e.g. on logout).
@@ -214,14 +198,9 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
     emit(
       state.copyWith(
         status: status,
-        lastChange: previous == null
-            ? null
-            : ActiveOrderChange(
-                orderId: orderId,
-                from: previous,
-                to: status,
-                sequence: ++_sequence,
-              ),
+        unseenUpdates: previous == null
+            ? state.unseenUpdates
+            : state.unseenUpdates + 1,
       ),
     );
     if (status.isTerminal) {

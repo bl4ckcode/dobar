@@ -151,6 +151,10 @@ void main() {
       _app(HomeConnectedHeader(isDark: false, onToggleTheme: () => toggles++)),
     );
     expect(find.byIcon(LucideIcons.moon), findsOneWidget);
+    expect(
+      tester.getCenter(find.byIcon(LucideIcons.moon)).dx,
+      lessThan(tester.getCenter(find.byIcon(LucideIcons.bell)).dx),
+    );
     await tester.tap(find.byIcon(LucideIcons.moon));
     expect(toggles, 1);
     await tester.pumpWidget(

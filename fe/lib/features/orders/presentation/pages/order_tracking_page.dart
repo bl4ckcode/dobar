@@ -83,9 +83,10 @@ class _OrderTrackingPageState extends State<OrderTrackingPage> {
     final status = OrderStatus.fromString(order.status);
     _applyStatus(status);
     if (status.isActive) {
-      // Make this the app-wide live order (WebSocket + shortcut + notices).
+      // Make this the app-wide live order (WebSocket + shortcut).
       _activeOrders.trackOrder(order);
     }
+    _activeOrders.markSeen(order.id);
     _updateElapsed();
     setState(() {}); // items, payment and totals may have changed
   }
@@ -93,6 +94,7 @@ class _OrderTrackingPageState extends State<OrderTrackingPage> {
   void _onLiveStatus(ActiveOrderState state) {
     final status = state.status;
     if (state.order?.id != widget.orderId || status == null) return;
+    _activeOrders.markSeen(widget.orderId);
     if (status == _currentStatus) return;
     _applyStatus(status);
     // Refresh items, payment and history for the new status.

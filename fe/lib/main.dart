@@ -1,3 +1,4 @@
+import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
 import 'package:barz/features/session/data/storage/invitation_intent_store.dart';
 import 'package:barz/features/session/data/invitation_link_handler.dart';
 import 'package:barz/features/session/presentation/entry_coordinator.dart';
@@ -121,6 +122,7 @@ class DobarAppState extends State<DobarApp> with WidgetsBindingObserver {
                 builder: (context, child) => ActiveOrderHost(
                   cubit: getItInjector<ActiveOrderCubit>(),
                   sessionBloc: getItInjector<SessionBloc>(),
+                  cartBloc: getItInjector<CartBloc>(),
                   child: child ?? const SizedBox.shrink(),
                 ),
               );

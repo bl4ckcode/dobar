@@ -1,28 +1,26 @@
 import 'dart:async';
 
-import 'package:barz/core/router/app_router.dart';
-import 'package:barz/core/router/app_routes.dart';
-import 'package:barz/core/services/websocket/order_tracking_service.dart';
+import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
+import 'package:barz/features/cart/presentation/bloc/cart_event.dart';
+import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
 import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
-import 'package:barz/features/orders/presentation/order_status_l10n.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
-import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Keeps [ActiveOrderCubit] in step with the session and app lifecycle, and
-/// tells the customer about status changes of their active order on any
-/// screen. Place it inside `MaterialApp.builder` (below the ScaffoldMessenger).
+/// Keeps [ActiveOrderCubit] in step with the session and app lifecycle.
 class ActiveOrderHost extends StatefulWidget {
   final ActiveOrderCubit cubit;
   final SessionBloc sessionBloc;
+  final CartBloc cartBloc;
   final Widget child;
 
   const ActiveOrderHost({
     super.key,
     required this.cubit,
     required this.sessionBloc,
+    required this.cartBloc,
     required this.child,
   });
 
@@ -60,60 +58,10 @@ class _ActiveOrderHostState extends State<ActiveOrderHost> {
     }
   }
 
-  void _notify(BuildContext context, ActiveOrderChange change) {
-    final l10n = AppLocalizations.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (l10n == null || messenger == null) return;
-    final onTrackingPage = _currentPath() == '/order/${change.orderId}';
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              Text(change.to.emoji, style: const TextStyle(fontSize: 22)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      orderStatusNotificationText(l10n, change.to),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    if (change.to == OrderStatus.ready)
-                      Text(
-                        l10n.order_ready_description,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
-          action: onTrackingPage
-              ? null
-              : SnackBarAction(
-                  label: l10n.order_view,
-                  onPressed: () => appRouter.push(
-                    AppRoute.order.path.replaceFirst(
-                      ':orderId',
-                      '${change.orderId}',
-                    ),
-                  ),
-                ),
-        ),
-      );
-  }
-
-  String? _currentPath() {
-    try {
-      return appRouter.routerDelegate.currentConfiguration.uri.path;
-    } catch (_) {
-      return null;
+  void _syncCart(ActiveOrderState state) {
+    final cart = widget.cartBloc.state;
+    if (cart is CheckoutSuccess && cart.result.orderId == state.order?.id) {
+      widget.cartBloc.add(const LoadCart());
     }
   }
 
@@ -129,8 +77,8 @@ class _ActiveOrderHostState extends State<ActiveOrderHost> {
         BlocListener<ActiveOrderCubit, ActiveOrderState>(
           bloc: widget.cubit,
           listenWhen: (prev, curr) =>
-              curr.lastChange != null && prev.lastChange != curr.lastChange,
-          listener: (context, state) => _notify(context, state.lastChange!),
+              prev.order?.id != curr.order?.id || prev.status != curr.status,
+          listener: (_, state) => _syncCart(state),
         ),
       ],
       child: widget.child,

@@ -326,20 +326,18 @@ async def checkout_order_response(user_id, order_id):
 
 @cart_router.get("/checkout/pending", response_model=Optional[CheckoutResponse])
 async def pending_checkout(current_user: AuthUser = Depends(get_current_user)):
-    attempts = await database.fetch_all(IdempotencyKey.__table__.select().where(
+    latest = await database.fetch_one(IdempotencyKey.__table__.select().where(
         IdempotencyKey.user_id == current_user.id, IdempotencyKey.request_path == "/cart/checkout"
-    ).order_by(IdempotencyKey.id.desc()))
-    for attempt in attempts:
-        body = attempt["response_body"] or {}
-        if body.get("deferred") and body.get("order_id"):
-            order = await database.fetch_one(OrderModel.__table__.select().where(
-                OrderModel.id == body["order_id"], OrderModel.user_id == current_user.id,
-                OrderModel.payment_status.in_(["pending", "failed"]),
-                OrderModel.status.notin_(["cancelled", "completed", "expired"]),
-            ))
-            if order:
-                return await checkout_order_response(current_user.id, order["id"])
-    return None
+    ).order_by(IdempotencyKey.id.desc()).limit(1))
+    body = (latest["response_body"] or {}) if latest else {}
+    if not body.get("deferred") or not body.get("order_id"):
+        return None
+    order = await database.fetch_one(OrderModel.__table__.select().where(
+        OrderModel.id == body["order_id"], OrderModel.user_id == current_user.id,
+        OrderModel.payment_status.in_(["pending", "failed"]),
+        OrderModel.status.notin_(["cancelled", "completed", "expired"]),
+    ))
+    return await checkout_order_response(current_user.id, order["id"]) if order else None
 
 
 @cart_router.post("/checkout", response_model=CheckoutResponse, status_code=status.HTTP_201_CREATED)

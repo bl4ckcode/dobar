@@ -179,6 +179,7 @@
   "payment_secure": "Secure payment with Stripe",
   "payment_methods_title": "Payment Methods",
   "payment_add_card": "Add Card",
+  "payment_saved_cards": "Saved cards",
   "payment_remove_card_title": "Remove Card",
   "payment_remove_card_confirm": "Remove {cardDetails}?",
   "@payment_remove_card_confirm": {
@@ -1645,7 +1646,6 @@
   },
   "notification_order_cancelled": "Your order was cancelled",
   "notification_order_completed": "Your order was delivered. Enjoy!",
-  "order_view": "View",
   "active_order_tap_to_track": "Tap to track your order",
   "order_stage_ordered": "Ordered",
   "order_stage_ordered_sub": "Confirmed",

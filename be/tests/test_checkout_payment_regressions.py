@@ -191,6 +191,27 @@ async def test_deferred_checkout_resume_and_retry_preserve_one_order(client, aut
     assert len(await test_database.fetch_all(Order.__table__.select())) == 1
 
 
+async def test_paid_checkout_hides_older_unpaid_checkout(client, auth_headers, payer, cart_ready, dpe, monkeypatch):
+    from app.bars_and_restaurants.routes import cart
+    monkeypatch.setattr(cart, "get_dpe_client", lambda: dpe)
+    item = dict(await test_database.fetch_one(CartItem.__table__.select()))
+    body = {"order_type": "dine_in", "payment_method": "pix", "defer_payment": True}
+    order_ids = []
+    for key in ("abandoned", "paid"):
+        if order_ids:
+            await test_database.execute(CartItem.__table__.insert().values(**item))
+        response = await client.post("/cart/checkout", json=body, headers={**auth_headers, "X-Idempotency-Key": key})
+        assert response.status_code == 201, response.text
+        order_ids.append(response.json()["order_id"])
+    pending = await client.get("/cart/checkout/pending", headers=auth_headers)
+    assert pending.json()["order_id"] == order_ids[1]
+    await test_database.execute(Order.__table__.update().where(Order.id == order_ids[1]).values(
+        payment_status="paid", status="confirmed"))
+    pending = await client.get("/cart/checkout/pending", headers=auth_headers)
+    assert pending.status_code == 200
+    assert pending.json() is None
+
+
 async def test_customer_checkin_to_pix_confirmation(
     client, auth_headers, payer, test_bar_in_db, cart_ready, dpe, monkeypatch,
 ):
