@@ -1313,7 +1313,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         // Closed unpaid: the next tap may pay another way, so it needs its own
         // key. The backend resumes this Pix if Pix is chosen again.
         final orderId = _checkoutResult?.orderId;
-        if (result == PixPaymentResult.cancelled && orderId != null) {
+        if (result != PixPaymentResult.approved && orderId != null) {
           _paymentAttemptKey = IdempotencyKey.forPayment(orderId);
           _checkoutResult?.paymentAttemptKey = _paymentAttemptKey;
         }
@@ -1358,12 +1358,19 @@ class _CheckoutPageState extends State<CheckoutPage> {
   /// Development only: asks the backend to approve the open Pix charge.
   Future<void> _simulatePixPayment(String paymentId) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final result = await getItInjector<PaymentUsecase>()
         .simulatePaymentApproval(paymentId);
     if (!mounted) return;
     result.fold(
       (failure) => messenger.showSnackBar(
-        SnackBar(content: Text(failure.errorMessage)),
+        SnackBar(
+          content: Text(
+            failure.errorMessage.isEmpty
+                ? l10n.payment_failed
+                : failure.errorMessage,
+          ),
+        ),
       ),
       (_) => context.read<PaymentBloc>().add(CheckPaymentStatus(paymentId)),
     );

@@ -227,6 +227,7 @@
   "payment_pix_amount": "Total Amount",
   "payment_pix_copy_hint": "or copy the PIX code below",
   "payment_pix_copy_button": "Pix Copy & Paste",
+  "payment_pix_simulate": "Simulate payment (dev)",
   "payment_pix_copied": "Pix code copied to clipboard!",
   "checkout_order_details": "Order Details",
   "checkout_order_type": "Order Type",

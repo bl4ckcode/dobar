@@ -140,6 +140,7 @@
   "payment_pix_amount": "Monto Total",
   "payment_pix_copy_hint": "o copia el código PIX a continuación",
   "payment_pix_copy_button": "Pix Copia y Pega",
+  "payment_pix_simulate": "Simular pago (dev)",
   "payment_pix_copied": "¡Código Pix copiado al portapapeles!",
   "checkout_order_details": "Detalles del Pedido",
   "checkout_order_type": "Tipo de Pedido",

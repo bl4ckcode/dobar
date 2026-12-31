@@ -317,7 +317,7 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
                 child: OutlinedButton(
                   key: const ValueKey('pix-simulate-payment'),
                   onPressed: _simulating ? null : _simulate,
-                  child: const Text('Simular pagamento (dev)'),
+                  child: Text(l10n.payment_pix_simulate),
                 ),
               ),
             ),

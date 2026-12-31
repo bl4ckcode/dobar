@@ -475,9 +475,11 @@ void main() {
     expect(page.polls, afterClosing);
   });
 
-  testWidgets('paying by card after closing the Pix QR uses a new key', (
-    tester,
-  ) async {
+  for (final expired in [false, true]) {
+    final ending = expired ? 'expired' : 'was closed';
+    testWidgets('paying by card after the Pix QR $ending uses a new key', (
+      tester,
+    ) async {
     final page = _Checkout(tester, realPaymentBloc: true);
     String? pixKey;
     String? cardKey;
@@ -488,7 +490,9 @@ void main() {
       return const Left(ServerFailure('offline', 503));
     });
     await page.payWithPix(
-      expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+      expiresAt: expired
+          ? DateTime.now()
+          : DateTime.now().add(const Duration(minutes: 30)),
     );
     pixKey =
         (verify(
@@ -497,8 +501,10 @@ void main() {
                 as PaymentRequest)
             .idempotencyKey;
 
-    Navigator.of(tester.element(find.byType(PixPaymentModal))).pop();
-    await page.wait(2);
+    if (!expired) {
+      Navigator.of(tester.element(find.byType(PixPaymentModal))).pop();
+    }
+    await page.wait(5);
     await page.addCard(save: false);
     tester.widget<PayButton>(find.byType(PayButton)).onPressed();
     await page.wait(2);
@@ -506,6 +512,7 @@ void main() {
     expect(cardKey, isNotNull);
     expect(cardKey, isNot(pixKey));
   });
+  }
 
   testWidgets('the Pix QR stays open while the charge can still be paid', (
     tester,

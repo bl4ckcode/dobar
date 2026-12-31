@@ -340,8 +340,10 @@ class PaymentNetworkDatasource implements PaymentDatasource {
         '${ApiEndpoints.baseUrl}${ApiEndpoints.paymentsV2Charge.replaceFirst('/charge', '')}/${Uri.encodeComponent(paymentId)}/simulate-approval',
       );
     } on DioException catch (e) {
+      final data = e.response?.data;
+      final message = data is Map ? data['message'] : null;
       throw ServerException(
-        'Failed to simulate payment',
+        message is String ? message : '',
         e.response?.statusCode,
       );
     }
