@@ -16,9 +16,13 @@ class PixPaymentModal extends StatefulWidget {
   final PixPaymentResponse pixPayment;
   final DateTime Function() now;
 
+  /// Development only: shows a button that approves this charge without money.
+  final Future<void> Function()? onSimulatePayment;
+
   const PixPaymentModal({
     super.key,
     required this.pixPayment,
+    this.onSimulatePayment,
     this.now = DateTime.now,
   });
 
@@ -28,8 +32,9 @@ class PixPaymentModal extends StatefulWidget {
   /// PixPaymentResult.timeout if polling times out.
   static Future<PixPaymentResult> show(
     BuildContext context,
-    PixPaymentResponse pixPayment,
-  ) {
+    PixPaymentResponse pixPayment, {
+    Future<void> Function()? onSimulatePayment,
+  }) {
     return showGeneralDialog<PixPaymentResult>(
       context: context,
       barrierDismissible: false, // User must complete or explicitly cancel
@@ -40,7 +45,10 @@ class PixPaymentModal extends StatefulWidget {
         alignment: Alignment.bottomCenter,
         child: Material(
           color: Colors.transparent,
-          child: PixPaymentModal(pixPayment: pixPayment),
+          child: PixPaymentModal(
+            pixPayment: pixPayment,
+            onSimulatePayment: onSimulatePayment,
+          ),
         ),
       ),
       transitionBuilder: (context, anim1, anim2, child) {
@@ -68,6 +76,14 @@ class PixPaymentModal extends StatefulWidget {
 class _PixPaymentModalState extends State<PixPaymentModal> {
   late Duration _remainingTime;
   Timer? _timer;
+  bool _simulating = false;
+
+  Future<void> _simulate() async {
+    setState(() => _simulating = true);
+    await widget.onSimulatePayment!();
+    // An approval closes the modal; otherwise allow another try.
+    if (mounted) setState(() => _simulating = false);
+  }
 
   @override
   void initState() {
@@ -293,6 +309,18 @@ class _PixPaymentModalState extends State<PixPaymentModal> {
             ),
 
           // CTA
+          if (!expired && widget.onSimulatePayment != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  key: const ValueKey('pix-simulate-payment'),
+                  onPressed: _simulating ? null : _simulate,
+                  child: Text(l10n.payment_pix_simulate),
+                ),
+              ),
+            ),
           if (!expired)
             Padding(
               padding: const EdgeInsets.all(24),

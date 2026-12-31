@@ -48,6 +48,7 @@ abstract class PaymentDatasource {
     int expiresIn,
   });
   Future<Transaction> checkPaymentStatus(String transactionId);
+  Future<void> simulatePaymentApproval(String paymentId);
   Future<List<Transaction>> getTransactionHistory({int? limit, int? offset});
   Future<Transaction> refundTransaction(
     int transactionId, {
@@ -327,6 +328,22 @@ class PaymentNetworkDatasource implements PaymentDatasource {
     } on DioException catch (e) {
       throw ServerException(
         e.response?.data?['detail'] ?? 'Failed to generate standalone PIX',
+        e.response?.statusCode,
+      );
+    }
+  }
+
+  @override
+  Future<void> simulatePaymentApproval(String paymentId) async {
+    try {
+      await dio.post(
+        '${ApiEndpoints.baseUrl}${ApiEndpoints.paymentsV2Charge.replaceFirst('/charge', '')}/${Uri.encodeComponent(paymentId)}/simulate-approval',
+      );
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      final message = data is Map ? data['message'] : null;
+      throw ServerException(
+        message is String ? message : '',
         e.response?.statusCode,
       );
     }

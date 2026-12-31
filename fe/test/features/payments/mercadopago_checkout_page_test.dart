@@ -431,7 +431,12 @@ void main() {
 
     // Before the fix the charge read the live selection here and went out
     // with no token: the 422 "A fresh Mercado Pago card token is required".
-    await tester.tap(find.text('Nubank Pay'), warnIfMissed: false);
+    expect(find.text('Nubank Pay'), findsNothing);
+    tester
+        .widget<PaymentMethodsCard>(find.byType(PaymentMethodsCard))
+        .paymentOptions
+        .single
+        .onTap();
     await tester.pump();
     await page.finishCheckout();
 
@@ -469,6 +474,45 @@ void main() {
     expect(find.byType(PixPaymentModal), findsNothing);
     expect(page.polls, afterClosing);
   });
+
+  for (final expired in [false, true]) {
+    final ending = expired ? 'expired' : 'was closed';
+    testWidgets('paying by card after the Pix QR $ending uses a new key', (
+      tester,
+    ) async {
+    final page = _Checkout(tester, realPaymentBloc: true);
+    String? pixKey;
+    String? cardKey;
+    await page.open();
+    when(() => page.usecase.processPayment(any())).thenAnswer((call) async {
+      cardKey = (call.positionalArguments.single as PaymentRequest)
+          .idempotencyKey;
+      return const Left(ServerFailure('offline', 503));
+    });
+    await page.payWithPix(
+      expiresAt: expired
+          ? DateTime.now()
+          : DateTime.now().add(const Duration(minutes: 30)),
+    );
+    pixKey =
+        (verify(
+                  () => page.usecase.initiatePixPayment(captureAny()),
+                ).captured.single
+                as PaymentRequest)
+            .idempotencyKey;
+
+    if (!expired) {
+      Navigator.of(tester.element(find.byType(PixPaymentModal))).pop();
+    }
+    await page.wait(5);
+    await page.addCard(save: false);
+    tester.widget<PayButton>(find.byType(PayButton)).onPressed();
+    await page.wait(2);
+
+    expect(cardKey, isNotNull);
+    expect(cardKey, isNot(pixKey));
+  });
+  }
 
   testWidgets('the Pix QR stays open while the charge can still be paid', (
     tester,

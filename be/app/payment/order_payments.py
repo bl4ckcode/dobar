@@ -175,6 +175,92 @@ def _check_request(order, bar_id, amount, currency, country):
         raise APIError.validation_error("Brazilian orders require BRL")
 
 
+def pending_pix(result):
+    """True for a recorded Mercado Pago Pix that can still be paid."""
+    result = result or {}
+    return result.get("status") == "pending" and result.get("gateway") == venue_accounts.PROVIDER \
+        and bool(result.get("pix_copia_e_cola")) and bool(result.get("gateway_id"))
+
+
+async def _mark_attempt(db, attempt_id, **changes):
+    """Set (or, with None, remove) fields of an attempt's latest recorded result."""
+    row = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.id == attempt_id))
+    body = dict(row["response_body"] or {})
+    result = {**(body.get("result") or {}), **changes}
+    body["result"] = {name: value for name, value in result.items() if value is not None}
+    await db.execute(IdempotencyKey.__table__.update().where(
+        IdempotencyKey.id == attempt_id).values(response_body=body))
+
+
+async def release_pending_pix(db, dpe, order, user_id, path, current_key, fingerprint, saved_id=None):
+    """Cancel this order's unpaid Pix so the customer can pay another way.
+
+    Only when a new charge will really follow. Mercado Pago must confirm the
+    cancellation first: otherwise the Pix could still be paid on top of it.
+    """
+    attempts = await db.fetch_all(IdempotencyKey.__table__.select().where(
+        IdempotencyKey.user_id == user_id, IdempotencyKey.request_path == path
+    ))
+    pending = []
+    for attempt in attempts:
+        body = attempt["response_body"] or {}
+        result = body.get("result") or {}
+        if attempt["key"] == current_key:
+            # A different request under this key is refused and a recorded answer
+            # is replayed: neither charges anything, so the Pix stays.
+            if body.get("fingerprint") != fingerprint or (
+                    result and result.get("http_status", 200) < 500
+                    and result.get("error_code") not in venue_accounts.SELLER_ERRORS):
+                return
+        elif pending_pix(result):
+            pending.append(attempt)
+        elif not attempt_failed(result):
+            return  # Another unresolved attempt refuses the new charge anyway.
+    if not pending:
+        return
+    account = await venue_accounts.connected_account(db, order["bar_id"])
+    if account is None:
+        raise venue_accounts.venue_payments_unavailable()
+    if saved_id:
+        saved = await db.fetch_one(PaymentCard.__table__.select().where(
+            PaymentCard.id == saved_id, PaymentCard.user_id == user_id))
+        if not saved:
+            raise APIError.not_found("Saved card")
+        require_current_seller(saved, account)
+    credential = await venue_accounts.usable_credential(db, dpe, account)
+    if not credential:
+        raise venue_accounts.venue_payments_unavailable()
+    for attempt in pending:
+        gateway_id = attempt["response_body"]["result"]["gateway_id"]
+        # Recorded first: Mercado Pago's notice can arrive before the answer does.
+        await _mark_attempt(db, attempt["id"], cancelling=True)
+        cancelled = await dpe.mercadopago_cancel_payment(gateway_id, credential)
+        charge_status = cancelled.get("charge_status")
+        if charge_status not in ("cancelled", "rejected"):
+            # Known to be alive: unmark it. An unknown outcome stays marked, and
+            # the next try asks Mercado Pago again.
+            if charge_status:
+                await _mark_attempt(db, attempt["id"], cancelling=None)
+            raise APIError.conflict(
+                "The Pix for this order could not be cancelled. If you paid it, wait for confirmation.")
+        await _mark_attempt(db, attempt["id"], status="failed", superseded=True, cancelling=None)
+
+
+async def is_superseded(db, order_id, payment_id):
+    """True for a Pix cancelled, or being cancelled, to pay another way."""
+    attempts = await db.fetch_all(IdempotencyKey.__table__.select().where(
+        IdempotencyKey.request_path == f"/payments/v2/charge/{order_id}"
+    ))
+    results = [(attempt["response_body"] or {}).get("result") or {} for attempt in attempts]
+    return any((r.get("superseded") or r.get("cancelling")) and r.get("payment_id") == payment_id
+               for r in results)
+
+
+def _fingerprint(method, total):
+    return hashlib.sha256(json.dumps(
+        {"method": method, "amount": str(money(total))}, sort_keys=True).encode()).hexdigest()
+
+
 async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_bar_id=None, expected_amount=None, currency="BRL", country="BR"):
     # Saved Mercado Pago cards are venue-bound, so the order's venue is needed first.
     path = f"/payments/v2/charge/{order_id}"
@@ -207,10 +293,16 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             result["status"] = "succeeded"
         return result
     customer = await customer_for_payment(db, user_id)
+    if method["type"] != "pix" and order_row["payment_status"] != "paid" \
+            and order_row["status"] not in ("cancelled", "expired"):
+        _check_request(order_row, expected_bar_id, expected_amount, currency, country)
+        await release_pending_pix(
+            db, dpe, order_row, user_id, path, key,
+            _fingerprint(method, order_row["total_price"]), saved_id)
     async with db.transaction():
         order = await owned_order(db, user_id, order_id, lock=True)
         _check_request(order, expected_bar_id, expected_amount, currency, country)
-        fingerprint = hashlib.sha256(json.dumps({"method": method, "amount": str(money(order["total_price"]))}, sort_keys=True).encode()).hexdigest()
+        fingerprint = _fingerprint(method, order["total_price"])
         cached = await db.fetch_one(IdempotencyKey.__table__.select().where(IdempotencyKey.key == key))
         if cached:
             body = cached["response_body"]

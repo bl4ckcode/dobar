@@ -122,6 +122,11 @@ class RefundRequestAPI(BaseModel):
     seller_credential: Optional[str] = Field(default=None, min_length=1, repr=False)
 
 
+class MercadoPagoCancelRequest(BaseModel):
+    gateway_id: str = Field(..., pattern=r"^\d+$")
+    seller_credential: str = Field(..., min_length=1, repr=False)
+
+
 class RefundResponseAPI(BaseModel):
     refund_id: str
     payment_id: str

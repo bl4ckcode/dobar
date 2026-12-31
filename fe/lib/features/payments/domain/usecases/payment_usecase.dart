@@ -58,6 +58,11 @@ class PaymentUsecase {
     );
   }
 
+  /// Development only: the backend refuses unless simulation is enabled.
+  Future<Either<Failure, void>> simulatePaymentApproval(String paymentId) {
+    return _repository.simulatePaymentApproval(paymentId);
+  }
+
   Future<Either<Failure, Transaction>> checkPaymentStatus(
     String transactionId,
   ) {

@@ -13,7 +13,7 @@ import hashlib
 import json
 
 from app.payment.models import IdempotencyKey
-from app.payment.order_payments import attempt_failed, customer_for_payment, resolve_payment_method, charge_order, operation_key, settle_order_rewards
+from app.payment.order_payments import attempt_failed, pending_pix, customer_for_payment, resolve_payment_method, charge_order, operation_key, settle_order_rewards
 from app.payment.venue_accounts import ensure_venue_can_take_payments
 from app.bars_and_restaurants.services.checkin import require_active_checkin
 
@@ -307,10 +307,11 @@ async def checkout_order_response(user_id, order_id):
     # After a definitive rejection the attempt is closed: hand out a fresh key so
     # any client (including older apps) starts a new attempt, e.g. Pix after a
     # rejected card, instead of replaying the failed one. Unresolved attempts keep
-    # their key so they can be resumed.
+    # their key so they can be resumed. A pending Pix also gets a fresh key: the
+    # customer may now pay another way, and choosing Pix again still resumes it.
     body = (attempt["response_body"] or {}) if attempt else {}
     attempt_key = body.get("client_key")
-    if attempt and attempt_failed(body.get("result")):
+    if attempt and (attempt_failed(body.get("result")) or pending_pix(body.get("result"))):
         attempt_key = f"pay-{order_id}-{uuid.uuid4().hex}"
     return CheckoutResponse(
         payment_attempt_key=attempt_key,

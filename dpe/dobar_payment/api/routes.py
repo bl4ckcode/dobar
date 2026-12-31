@@ -25,6 +25,7 @@ from .schemas import (
     ErrorResponse,
     HealthResponse,
     MercadoPagoAuthorizeRequest,
+    MercadoPagoCancelRequest,
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
@@ -1014,6 +1015,26 @@ class MercadoPagoRoutes:
     @staticmethod
     def _gateway() -> Any:
         return gateway_registry.get("mercadopago")
+
+    @staticmethod
+    async def cancel_payment(request: MercadoPagoCancelRequest) -> tuple[Dict[str, Any] | ErrorResponse, int]:
+        ctx = RequestContext.get_current()
+        request_id = ctx.request_id if ctx else str(uuid.uuid4())
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        result = await gateway.cancel_charge(
+            request.gateway_id, seller_credential=request.seller_credential)
+        if result.get("status") == "error":
+            return ErrorResponse(
+                error_code=result.get("error_code", "GATEWAY_ERROR"),
+                message="The payment could not be cancelled",
+                request_id=request_id,
+            ), 502
+        stored = payment_store.find_gateway_payment("mercadopago", {request.gateway_id})
+        if stored and result.get("charge_status") == "cancelled":
+            payment_store.update_payment(stored["payment_id"], {"status": "failed"})
+        return {"charge_status": result.get("charge_status")}, 200
 
     @staticmethod
     def _unavailable(request_id: str) -> tuple[ErrorResponse, int]:

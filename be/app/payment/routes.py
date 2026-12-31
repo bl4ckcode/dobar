@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, Header, Request, HTTPException
 from typing import Optional
 from datetime import datetime, timedelta
 import json
+import os
 import uuid
 import sqlite3
 import sqlalchemy.exc
@@ -19,6 +20,7 @@ from .order_payments import (
     announce_paid_order,
     customer_for_payment,
     fail_order_refund,
+    is_superseded,
     operation_key,
     owned_order,
     publish_payment,
@@ -377,6 +379,30 @@ async def get_payment_status(
     )
 
 
+@payment_router.post("/v2/{payment_id}/simulate-approval", tags=["Payments V2 (DPE)"])
+async def simulate_payment_approval(
+    payment_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Development only: mark the caller's own pending payment as paid.
+
+    No money moves. Hidden unless PAYMENT_SIMULATION_ENABLED=true, which must
+    never be set where real venues take orders.
+    """
+    if os.getenv("PAYMENT_SIMULATION_ENABLED", "").lower() != "true":
+        raise APIError.not_found("Payment")
+    order = await database.fetch_one(OrderModel.__table__.select().where(
+        OrderModel.payment_id == payment_id, OrderModel.user_id == current_user.id
+    ))
+    if not order:
+        raise APIError.not_found("Payment")
+    logger.warning("Simulated payment approval for order %s", order["id"])
+    return await _apply_order_payment(DpeWebhookPayload(
+        event="payment.simulated", order_id=str(order["id"]),
+        payment_id=payment_id, status="succeeded",
+    ))
+
+
 pix_router = APIRouter(prefix="/pix", tags=["PIX (Brazil)"])
 subscription_router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
 
@@ -677,6 +703,11 @@ async def dpe_webhook(
         return {"status": "processed", "type": "dispute_updated"}
 
     # 4. Handle Order Payments (Default)
+    return await _apply_order_payment(payload)
+
+
+async def _apply_order_payment(payload: DpeWebhookPayload):
+    """Apply a provider result to its order (webhook and dev simulation)."""
     if not payload.order_id:
         return {"status": "ignored", "reason": "missing_order_id"}
         
@@ -706,6 +737,12 @@ async def dpe_webhook(
             await transaction.rollback()
             return {"status": "ignored", "reason": "order_not_found"}
         
+        # The cancellation notice of a replaced Pix must not fail the order.
+        if payload.status in ("failed", "declined") \
+                and await is_superseded(database, order_id, payload.payment_id):
+            await transaction.rollback()
+            return {"status": "ignored", "reason": "superseded_payment"}
+
         if not payload.payment_id or (db_order["payment_id"] and db_order["payment_id"] != payload.payment_id):
             await transaction.rollback()
             raise HTTPException(status_code=409, detail="Payment does not match order")

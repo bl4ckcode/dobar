@@ -56,7 +56,7 @@ void main() {
       find.byType(Scaffold),
       'pix_pending_dark',
     );
-    await tester.tap(find.text('Copiar Código PIX'));
+    await tester.tap(find.text('Pix Copia e Cola'));
     await tester.pump();
     expect(copied, payload);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -88,7 +88,7 @@ void main() {
       ),
     );
     expect(find.byType(QrImageView), findsOneWidget);
-    expect(find.text('Copiar Código PIX'), findsOneWidget);
+    expect(find.text('Pix Copia e Cola'), findsOneWidget);
 
     now = now.add(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
@@ -101,6 +101,6 @@ void main() {
     );
     expect(find.byType(QrImageView), findsNothing);
     expect(find.text(payload), findsNothing);
-    expect(find.text('Copiar Código PIX'), findsNothing);
+    expect(find.text('Pix Copia e Cola'), findsNothing);
   });
 }
