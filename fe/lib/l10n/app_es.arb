@@ -139,7 +139,7 @@
   "payment_pix_expires": "Expira en {minutes} min",
   "payment_pix_amount": "Monto Total",
   "payment_pix_copy_hint": "o copia el código PIX a continuación",
-  "payment_pix_copy_button": "Copiar Código PIX",
+  "payment_pix_copy_button": "Pix Copia y Pega",
   "payment_pix_copied": "¡Código Pix copiado al portapapeles!",
   "checkout_order_details": "Detalles del Pedido",
   "checkout_order_type": "Tipo de Pedido",

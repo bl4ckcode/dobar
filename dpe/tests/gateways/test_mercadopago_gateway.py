@@ -476,3 +476,22 @@ async def test_other_refusals_do_not_blame_the_saved_card(card, code):
         seller_credential=sealed(gateway),
     )
     assert result["message"] == "Mercado Pago rejected payment data"
+
+
+async def test_cancel_charge_cancels_an_unpaid_payment():
+    gateway, recorder = make_gateway([httpx.Response(200, json={
+        "id": 123, "status": "cancelled", "payment_method_id": "pix"})])
+    result = await gateway.cancel_charge("123", seller_credential=sealed(gateway))
+    assert result["charge_status"] == "cancelled"
+    request = recorder.requests[0]
+    assert (request.method, request.url.path) == ("PUT", "/v1/payments/123")
+    assert body_of(request) == {"status": "cancelled"}
+
+
+async def test_cancel_charge_reports_a_payment_that_was_already_paid():
+    gateway, _ = make_gateway([
+        httpx.Response(400, json={"message": "cannot cancel"}),
+        httpx.Response(200, json={"id": 123, "status": "approved", "payment_method_id": "pix"}),
+    ])
+    result = await gateway.cancel_charge("123", seller_credential=sealed(gateway))
+    assert result["charge_status"] == "approved"

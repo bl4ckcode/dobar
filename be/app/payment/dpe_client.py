@@ -187,6 +187,10 @@ class DPEClient:
             "http_status": response.status_code,
         }
     
+    async def mercadopago_cancel_payment(self, gateway_id: str, seller_credential: str) -> Dict[str, Any]:
+        return await self._mercadopago(
+            "cancel", {"gateway_id": gateway_id, "seller_credential": seller_credential}, prefix="payments/")
+
     async def _mercadopago(self, path: str, body: Dict[str, Any], prefix: str = "oauth/") -> Dict[str, Any]:
         client = await self._get_client()
         try:

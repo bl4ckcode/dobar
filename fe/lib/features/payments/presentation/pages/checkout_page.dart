@@ -709,14 +709,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                 onTap: () =>
                                     setState(() => _selectedCardId = '__pix__'),
                               ),
-                              PaymentOptionItem(
-                                label: 'Nubank Pay',
-                                icon: LucideIcons.wallet,
-                                iconColor: const Color(0xFF8A05BE),
-                                onTap: () => setState(
-                                  () => _selectedCardId = '__nubank__',
-                                ),
-                              ),
                             ],
                             onApplePay: () =>
                                 setState(() => _selectedCardId = '__apple__'),
@@ -735,7 +727,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
                             child: SecurityIndicators(),
                           ),
                           if (isMercadoPago)
-                            Padding(
+                            Container(
+                              width: double.infinity,
                               padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                               child: Text(
                                 l10n.payment_card_not_saved_notice,
@@ -1307,9 +1300,23 @@ class _CheckoutPageState extends State<CheckoutPage> {
         expiresAt: state.pixPayment!.expiresAt,
       );
       _pixModalOpen = true;
-      PixPaymentModal.show(context, state.pixPayment!).then((result) {
+      final paymentId = state.pixPayment!.paymentId;
+      PixPaymentModal.show(
+        context,
+        state.pixPayment!,
+        onSimulatePayment: kDebugMode
+            ? () => _simulatePixPayment(paymentId)
+            : null,
+      ).then((result) {
         _pixModalOpen = false;
         if (!mounted) return;
+        // Closed unpaid: the next tap may pay another way, so it needs its own
+        // key. The backend resumes this Pix if Pix is chosen again.
+        final orderId = _checkoutResult?.orderId;
+        if (result == PixPaymentResult.cancelled && orderId != null) {
+          _paymentAttemptKey = IdempotencyKey.forPayment(orderId);
+          _checkoutResult?.paymentAttemptKey = _paymentAttemptKey;
+        }
         _pixPollTimer?.cancel();
         _currentPixPayment = null;
         setState(() => _isProcessing = false);
@@ -1346,6 +1353,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
         SnackBar(content: Text(state.error!), backgroundColor: Colors.red),
       );
     }
+  }
+
+  /// Development only: asks the backend to approve the open Pix charge.
+  Future<void> _simulatePixPayment(String paymentId) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await getItInjector<PaymentUsecase>()
+        .simulatePaymentApproval(paymentId);
+    if (!mounted) return;
+    result.fold(
+      (failure) => messenger.showSnackBar(
+        SnackBar(content: Text(failure.errorMessage)),
+      ),
+      (_) => context.read<PaymentBloc>().add(CheckPaymentStatus(paymentId)),
+    );
   }
 
   @override

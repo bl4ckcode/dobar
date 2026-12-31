@@ -42,6 +42,7 @@ abstract class PaymentRepository {
     int expiresIn,
   });
   Future<Either<Failure, Transaction>> checkPaymentStatus(String transactionId);
+  Future<Either<Failure, void>> simulatePaymentApproval(String paymentId);
   Future<Either<Failure, List<Transaction>>> getTransactionHistory({
     int? limit,
     int? offset,

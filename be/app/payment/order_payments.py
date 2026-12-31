@@ -175,6 +175,45 @@ def _check_request(order, bar_id, amount, currency, country):
         raise APIError.validation_error("Brazilian orders require BRL")
 
 
+async def release_pending_pix(db, dpe, order, user_id, path, current_key):
+    """Cancel this order's unpaid Pix so the customer can pay another way.
+
+    Mercado Pago must confirm the cancellation first: otherwise the Pix could
+    still be paid on top of the new charge.
+    """
+    attempts = await db.fetch_all(IdempotencyKey.__table__.select().where(
+        IdempotencyKey.user_id == user_id, IdempotencyKey.request_path == path,
+        # A client reusing the Pix's own key is refused below, so keep its Pix alive.
+        IdempotencyKey.key != current_key
+    ))
+    for attempt in attempts:
+        body = dict(attempt["response_body"] or {})
+        result = dict(body.get("result") or {})
+        if result.get("status") != "pending" or result.get("gateway") != venue_accounts.PROVIDER \
+                or not result.get("pix_copia_e_cola") or not result.get("gateway_id"):
+            continue
+        account = await venue_accounts.connected_account(db, order["bar_id"])
+        credential = account and await venue_accounts.usable_credential(db, dpe, account)
+        if not credential:
+            raise venue_accounts.venue_payments_unavailable()
+        cancelled = await dpe.mercadopago_cancel_payment(result["gateway_id"], credential)
+        if cancelled.get("charge_status") not in ("cancelled", "rejected"):
+            raise APIError.conflict(
+                "The Pix for this order could not be cancelled. If you paid it, wait for confirmation.")
+        body["result"] = {**result, "status": "failed", "superseded": True}
+        await db.execute(IdempotencyKey.__table__.update().where(
+            IdempotencyKey.id == attempt["id"]).values(response_body=body))
+
+
+async def is_superseded(db, order_id, payment_id):
+    """True for a Pix cancelled because the customer chose another payment method."""
+    attempts = await db.fetch_all(IdempotencyKey.__table__.select().where(
+        IdempotencyKey.request_path == f"/payments/v2/charge/{order_id}"
+    ))
+    results = [(attempt["response_body"] or {}).get("result") or {} for attempt in attempts]
+    return any(r.get("superseded") and r.get("payment_id") == payment_id for r in results)
+
+
 async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_bar_id=None, expected_amount=None, currency="BRL", country="BR"):
     # Saved Mercado Pago cards are venue-bound, so the order's venue is needed first.
     path = f"/payments/v2/charge/{order_id}"
@@ -207,6 +246,10 @@ async def charge_order(db, dpe, user_id, order_id, method, key=None, expected_ba
             result["status"] = "succeeded"
         return result
     customer = await customer_for_payment(db, user_id)
+    if method["type"] != "pix" and order_row["payment_status"] != "paid" \
+            and order_row["status"] not in ("cancelled", "expired"):
+        _check_request(order_row, expected_bar_id, expected_amount, currency, country)
+        await release_pending_pix(db, dpe, order_row, user_id, path, key)
     async with db.transaction():
         order = await owned_order(db, user_id, order_id, lock=True)
         _check_request(order, expected_bar_id, expected_amount, currency, country)

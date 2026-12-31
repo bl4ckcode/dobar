@@ -171,6 +171,18 @@ class PaymentRepositoryImpl implements PaymentRepository {
   }
 
   @override
+  Future<Either<Failure, void>> simulatePaymentApproval(
+    String paymentId,
+  ) async {
+    try {
+      await _datasource.simulatePaymentApproval(paymentId);
+      return const Right(null);
+    } on ServerException catch (e) {
+      return Left(ServerFailure(e.message, e.statusCode));
+    }
+  }
+
+  @override
   Future<Either<Failure, Transaction>> checkPaymentStatus(
     String transactionId,
   ) async {

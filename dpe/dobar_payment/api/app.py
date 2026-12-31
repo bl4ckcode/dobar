@@ -21,6 +21,7 @@ from .schemas import (
     ErrorResponse,
     HealthResponse,
     MercadoPagoAuthorizeRequest,
+    MercadoPagoCancelRequest,
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
@@ -297,6 +298,13 @@ def create_app(
     @app.post("/mercadopago/oauth/refresh", response_model=MercadoPagoCredentialResponse)
     async def mercadopago_refresh(request: MercadoPagoRefreshRequest):
         response, status_code = await MercadoPagoRoutes.refresh(request)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/payments/cancel")
+    async def mercadopago_cancel_payment(request: MercadoPagoCancelRequest):
+        response, status_code = await MercadoPagoRoutes.cancel_payment(request)
         if status_code != 200:
             raise HTTPException(status_code=status_code, detail=response.model_dump())
         return response

@@ -783,6 +783,30 @@ class MercadoPagoGateway(PaymentGateway):
             return self._provider_error(response)
         return self._normalize_payment(response.json())
 
+    async def cancel_charge(self, charge_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Cancel an unpaid payment so it can no longer be paid.
+
+        When Mercado Pago refuses (already approved or already cancelled), returns the
+        payment as it stands, so the caller decides from ``charge_status``.
+        """
+        if not self._configured:
+            return self._error(ERR_NOT_CONFIGURED, error_code="GATEWAY_UNAVAILABLE")
+        try:
+            token = self._seller_token(kwargs)
+        except SellerCredentialError:
+            return self._error(ERR_SELLER_REQUIRED, error_code="SELLER_NOT_CONNECTED")
+        try:
+            response = await self._request(
+                "PUT", f"/v1/payments/{charge_id}", token=token, json_body={"status": "cancelled"})
+        except httpx.TimeoutException:
+            return self._error("Mercado Pago request timed out", error_code="GATEWAY_TIMEOUT")
+        except httpx.HTTPError as exc:
+            _logger.error("Mercado Pago cancel transport failed (%s)", type(exc).__name__)
+            return self._error("Mercado Pago request failed", error_code="GATEWAY_ERROR")
+        if response.status_code >= 400:
+            return await self.get_charge(charge_id, **kwargs)
+        return self._normalize_payment(response.json())
+
     async def refund_charge(
         self,
         charge_id: Optional[str] = None,
