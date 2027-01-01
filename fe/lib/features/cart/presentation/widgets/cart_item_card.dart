@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:barz/core/design/components/quantity_button.dart';
 import 'package:barz/core/design/tokens/colors.dart';
 import '../../domain/models/cart_models.dart';
 
-class CartItemCard extends StatelessWidget {
+class CartItemCard extends StatefulWidget {
   final CartItem item;
   final ValueChanged<int> onQuantityChanged;
   final VoidCallback onRemove;
@@ -18,10 +19,42 @@ class CartItemCard extends StatelessWidget {
   });
 
   @override
+  State<CartItemCard> createState() => _CartItemCardState();
+}
+
+class _CartItemCardState extends State<CartItemCard> {
+  late final _add = ButtonActivity(_refresh);
+  late final _remove = ButtonActivity(_refresh);
+
+  CartItem get item => widget.item;
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _add.dispose();
+    _remove.dispose();
+    super.dispose();
+  }
+
+  void _increase() {
+    if (_add.running) return;
+    _add.run(() => widget.onQuantityChanged(item.quantity + 1));
+  }
+
+  void _decrease() {
+    if (_remove.running) return;
+    // Applied at once: checkout must never see a unit the customer removed.
+    _remove.run(() => widget.onQuantityChanged(item.quantity - 1));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return GestureDetector(
-      onTap: onTap,
+      onTap: widget.onTap,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         padding: const EdgeInsets.all(16),
@@ -130,7 +163,7 @@ class CartItemCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         GestureDetector(
-          onTap: onRemove,
+          onTap: widget.onRemove,
           child: Padding(
             padding: const EdgeInsets.all(4),
             child: Icon(
@@ -146,7 +179,8 @@ class CartItemCard extends StatelessWidget {
           children: [
             _buildActionButton(
               icon: Icons.remove,
-              onTap: () => onQuantityChanged(item.quantity - 1),
+              onTap: _decrease,
+              loading: _remove.spinning,
               filled: false,
               isDark: isDark,
             ),
@@ -165,7 +199,8 @@ class CartItemCard extends StatelessWidget {
             ),
             _buildActionButton(
               icon: Icons.add,
-              onTap: () => onQuantityChanged(item.quantity + 1),
+              onTap: _increase,
+              loading: _add.spinning,
               filled: true,
               isDark: isDark,
             ),
@@ -178,32 +213,21 @@ class CartItemCard extends StatelessWidget {
   Widget _buildActionButton({
     required IconData icon,
     required VoidCallback onTap,
+    required bool loading,
     required bool filled,
     required bool isDark,
   }) {
-    return GestureDetector(
+    return QuantityButton(
+      icon: icon,
       onTap: onTap,
-      child: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: filled ? barzGold : Colors.transparent,
-          border: Border.all(
-            color: filled
-                ? barzGold
-                : (isDark
-                      ? const Color(0xFF444444)
-                      : Colors.grey.withValues(alpha: 0.3)),
-            width: 1,
-          ),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Icon(
-          icon,
-          size: 16,
-          color: filled ? barzDark : (isDark ? Colors.white : barzDark),
-        ),
-      ),
+      loading: loading,
+      fill: filled ? barzGold : Colors.transparent,
+      borderColor: filled
+          ? barzGold
+          : (isDark
+                ? const Color(0xFF444444)
+                : Colors.grey.withValues(alpha: 0.3)),
+      foreground: filled ? barzDark : (isDark ? Colors.white : barzDark),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../tokens/colors.dart';
+import 'quantity_button.dart';
 
 class BarMenuCard extends StatefulWidget {
   final String name;
@@ -32,11 +33,8 @@ class _BarMenuCardState extends State<BarMenuCard>
   late AnimationController _controller;
   late Animation<double> _scaleAnimation;
 
-  /// Long enough for the spinner to read as feedback on instant updates.
-  static const _minSpin = Duration(milliseconds: 450);
-
-  late final _add = _ButtonActivity(_refresh);
-  late final _remove = _ButtonActivity(_refresh);
+  late final _add = ButtonActivity(_refresh);
+  late final _remove = ButtonActivity(_refresh);
 
   void _refresh() {
     if (mounted) setState(() {});
@@ -68,7 +66,7 @@ class _BarMenuCardState extends State<BarMenuCard>
     _controller.forward().then((_) {
       if (mounted) _controller.reverse();
     });
-    _add.run(widget.onAdd!, _minSpin);
+    _add.run(widget.onAdd!);
   }
 
   void _handleRemove() {
@@ -76,7 +74,7 @@ class _BarMenuCardState extends State<BarMenuCard>
     if (widget.onRemove == null || _remove.running || widget.quantity == 0) {
       return;
     }
-    _remove.run(widget.onRemove!, _minSpin);
+    _remove.run(widget.onRemove!);
   }
 
   @override
@@ -197,84 +195,20 @@ class _BarMenuCardState extends State<BarMenuCard>
 
   Widget _buildActionButton({
     required IconData icon,
-    required VoidCallback? onTap,
+    required VoidCallback onTap,
     required bool loading,
     required bool filled,
     required bool isDark,
   }) {
-    final foreground = filled ? barzDark : (isDark ? Colors.white : barzDark);
-    return GestureDetector(
+    return QuantityButton(
+      icon: icon,
       onTap: onTap,
-      child: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: filled ? barzGold : Colors.transparent,
-          border: Border.all(
-            color: filled
-                ? barzGold
-                : (isDark ? barzDarkMuted : Colors.grey.withValues(alpha: 0.3)),
-            width: 1,
-          ),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(scale: animation, child: child),
-          ),
-          child: loading
-              ? SizedBox.square(
-                  key: const ValueKey('loading'),
-                  dimension: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: foreground,
-                  ),
-                )
-              : Icon(
-                  icon,
-                  key: const ValueKey('icon'),
-                  size: 16,
-                  color: foreground,
-                ),
-        ),
-      ),
+      loading: loading,
+      fill: filled ? barzGold : Colors.transparent,
+      borderColor: filled
+          ? barzGold
+          : (isDark ? barzDarkMuted : Colors.grey.withValues(alpha: 0.3)),
+      foreground: filled ? barzDark : (isDark ? Colors.white : barzDark),
     );
   }
-}
-
-/// Tracks one button: [running] while its action is pending (taps ignored),
-/// [spinning] until the minimum spinner time has passed too. Taps during that
-/// tail still count, so quick repeated taps are never lost.
-class _ButtonActivity {
-  _ButtonActivity(this._onChange);
-
-  final VoidCallback _onChange;
-  Timer? _tail;
-  bool running = false;
-  bool _tailActive = false;
-
-  bool get spinning => running || _tailActive;
-
-  Future<void> run(FutureOr<void> Function() action, Duration minSpin) async {
-    _tail?.cancel();
-    _tailActive = true;
-    _tail = Timer(minSpin, () {
-      _tailActive = false;
-      _onChange();
-    });
-    running = true;
-    _onChange();
-    try {
-      final pending = action();
-      if (pending is Future<void>) await pending;
-    } finally {
-      running = false;
-      _onChange();
-    }
-  }
-
-  void dispose() => _tail?.cancel();
 }

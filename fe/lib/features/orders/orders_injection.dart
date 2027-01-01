@@ -17,8 +17,6 @@ import 'package:barz/features/orders/domain/usecases/order_usecase.dart';
 import 'package:barz/features/orders/presentation/bloc/live_orders_bloc.dart';
 import 'package:barz/features/orders/presentation/bloc/order_bloc.dart';
 import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
-import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
-import 'package:barz/features/session/presentation/bloc/session_state.dart';
 
 Future<void> initOrdersInjection() async {
   getItInjector.registerLazySingleton<OrderNetworkDataSource>(
@@ -87,32 +85,19 @@ Future<void> initOrdersInjection() async {
   );
 
   getItInjector.registerFactoryAsync<LiveOrdersBloc>(() async {
-    final sessionBloc = getItInjector<SessionBloc>();
-    final sessionState = sessionBloc.state;
-
     final wsBaseUrl = ApiEndpoints.baseUrl
         .replaceFirst('https://', 'wss://')
         .replaceFirst('http://', 'ws://');
-
-    String wsPath = '/ws/bar/0/orders';
-    if (sessionState is SessionReady &&
-        sessionState.session.activeBar != null) {
-      wsPath = '/ws/bar/${sessionState.session.activeBar!.barId}/orders';
-    }
-
-    final token = await getItInjector<TokenStorageService>().getAccessToken();
-
-    final wsService = WebSocketService(
-      baseUrl: wsBaseUrl,
-      path: wsPath,
-      token: token,
-    );
 
     return LiveOrdersBloc(
       getLiveOrdersUseCase: getItInjector<GetLiveOrdersUseCase>(),
       updateLiveOrderStatusUseCase:
           getItInjector<UpdateLiveOrderStatusUseCase>(),
-      webSocketService: wsService,
+      socketFactory: (barId) async => WebSocketService(
+        baseUrl: wsBaseUrl,
+        path: '/ws/bar/$barId/orders',
+        token: await getItInjector<TokenStorageService>().getAccessToken(),
+      ),
     );
   });
 }

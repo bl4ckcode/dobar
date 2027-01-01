@@ -894,6 +894,7 @@
   },
   "business_status_completed": "Completed",
   "business_status_live": "LIVE",
+  "business_status_reconnecting": "RECONNECTING",
   "menu_reader_title": "Menu Reader AI",
   "menu_reader_error_extract": "Failed to extract menu",
   "menu_reader_analyzing": "Analyzing your menu...",

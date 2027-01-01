@@ -27,6 +27,8 @@ SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-here")
 ALGORITHM = "HS256"
 
 class RedisPubSub:
+    retry_delay = 1.0
+
     def __init__(self):
         self._subscriber: Optional[asyncio.Task] = None
         self._running = False
@@ -47,28 +49,29 @@ class RedisPubSub:
                 pass
     
     async def _subscribe_loop(self, manager: "ConnectionManager"):
-        try:
-            redis = await get_redis()
-            pubsub = redis.pubsub()
-            await pubsub.psubscribe("ws:bar:*", "ws:order:*")
-            
-            async for message in pubsub.listen():
-                if not self._running:
-                    break
-                if message["type"] == "pmessage":
-                    channel = message["channel"]
-                    data = json.loads(message["data"])
-                    
-                    if channel.startswith("ws:bar:"):
-                        bar_id = int(channel.split(":")[-1])
-                        await manager._local_notify_bar(bar_id, data)
-                    elif channel.startswith("ws:order:"):
-                        order_id = int(channel.split(":")[-1])
-                        await manager._local_notify_order(order_id, data)
-        except Exception as e:
-            print(f"Redis pub/sub error: {e}")
-            self._running = False
-    
+        # Resubscribe after a Redis error: this is the only way events raised
+        # on other machines reach the sockets connected to this one.
+        while self._running:
+            try:
+                redis = await get_redis()
+                async with redis.pubsub() as pubsub:
+                    await pubsub.psubscribe("ws:bar:*", "ws:order:*")
+                    async for message in pubsub.listen():
+                        if message["type"] != "pmessage":
+                            continue
+                        channel = message["channel"]
+                        data = json.loads(message["data"])
+
+                        if channel.startswith("ws:bar:"):
+                            bar_id = int(channel.split(":")[-1])
+                            await manager._local_notify_bar(bar_id, data)
+                        elif channel.startswith("ws:order:"):
+                            order_id = int(channel.split(":")[-1])
+                            await manager._local_notify_order(order_id, data)
+            except Exception:
+                logger.exception("Redis pub/sub failed; resubscribing")
+            await asyncio.sleep(self.retry_delay)
+
     async def publish_bar(self, bar_id: int, message: dict):
         try:
             redis = await get_redis()
