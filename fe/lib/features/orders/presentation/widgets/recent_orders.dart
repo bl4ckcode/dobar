@@ -74,24 +74,25 @@ class OrderRow extends StatelessWidget {
     final colors = context.dobarColors;
     final order = entry.order;
     final locale = Localizations.localeOf(context).toString();
+    final created = order.createdAt.toLocal();
     final summary = orderItemsSummary(order);
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.all(BarzSpacing.lg),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 17),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: 35,
+              height: 35,
               decoration: BoxDecoration(
-                color: context.hubBorder,
+                color: context.hubFill,
                 borderRadius: BorderRadius.circular(11),
               ),
               child: Icon(
                 LucideIcons.shopping_bag,
-                size: 18,
+                size: 19,
                 color: colors.labelSecondary,
               ),
             ),
@@ -107,7 +108,7 @@ class OrderRow extends StatelessWidget {
                           orderTitle(l10n, order),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: context.hubHeading(14),
+                          style: context.hubHeading(13),
                         ),
                       ),
                       Icon(
@@ -117,22 +118,24 @@ class OrderRow extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
                   Text(
-                    DateFormat.MMMd(
-                      locale,
-                    ).add_Hm().format(order.createdAt.toLocal()),
-                    style: context.hubMuted(12),
+                    '${DateFormat.MMMd(locale).format(created)}, '
+                    '${DateFormat.Hm(locale).format(created)}',
+                    style: context.hubMuted(9),
                   ),
                   if (summary.isNotEmpty) ...[
-                    const SizedBox(height: BarzSpacing.sm),
+                    const SizedBox(height: 10),
                     Text(
                       summary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.hubMuted(12),
+                      maxLines: context.hubLargeText ? null : 1,
+                      overflow: context.hubLargeText
+                          ? null
+                          : TextOverflow.ellipsis,
+                      style: context.hubMuted(10),
                     ),
                   ],
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 11),
                   SizedBox(
                     width: double.infinity,
                     child: Wrap(
@@ -143,7 +146,7 @@ class OrderRow extends StatelessWidget {
                       children: [
                         Text(
                           formatBrl(order.totalPrice),
-                          style: context.hubText(13, weight: FontWeight.w700),
+                          style: context.hubText(12, weight: FontWeight.w700),
                         ),
                         OrderStatusPill(status: entry.status),
                       ],
@@ -168,9 +171,9 @@ class OrderStatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = orderStatusAccent(context, status);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.1),
+        color: orderStatusTint(context, status).withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(BarzRadii.full),
       ),
       child: Row(
@@ -181,11 +184,7 @@ class OrderStatusPill extends StatelessWidget {
           Flexible(
             child: Text(
               orderStatusLabel(AppLocalizations.of(context)!, status),
-              style: context.hubText(
-                11,
-                color: accent,
-                weight: FontWeight.w500,
-              ),
+              style: context.hubText(9, color: accent),
             ),
           ),
         ],

@@ -23,91 +23,130 @@ class CartHubHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final colors = context.dobarColors;
-    final showCaption = MediaQuery.sizeOf(context).width > 420;
+    final compact = context.hubCompact;
+    final size = context.hubNarrow
+        ? 25.0
+        : compact
+        ? 27.0
+        : 30.0;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: BarzSpacing.xl),
+      padding: EdgeInsets.only(
+        top: compact
+            ? 24
+            : context.hubWide
+            ? 50
+            : 30,
+        bottom: 25,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              ExcludeSemantics(
-                child: Text(
-                  'dobar',
-                  textScaler: TextScaler.noScaling,
-                  style: context
-                      .hubHeading(30)
-                      .copyWith(fontWeight: FontWeight.w700, letterSpacing: -2),
-                ),
-              ),
-              if (showCaption) ...[
-                Container(
-                  width: 1,
-                  height: 16,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: BarzSpacing.lg,
-                  ),
-                  color: context.hubBorder,
-                ),
-                Expanded(
-                  child: ExcludeSemantics(
-                    child: Text(
-                      l10n.cart_hub_title.toUpperCase(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.hubMuted(11).copyWith(letterSpacing: 1.4),
-                    ),
-                  ),
-                ),
-              ] else
-                const Spacer(),
-              if (onRefresh != null)
-                IconButton(
-                  tooltip: l10n.cart_refresh,
-                  onPressed: onRefresh,
-                  color: colors.labelSecondary,
-                  icon: const Icon(LucideIcons.refresh_cw, size: 18),
-                ),
-              IconButton(
-                tooltip: l10n.order_toggle_theme,
-                onPressed: () => context.read<ThemeCubit>().toggleTheme(),
-                color: colors.labelSecondary,
-                style: IconButton.styleFrom(
-                  side: BorderSide(color: context.hubBorder),
-                ),
-                icon: Icon(
-                  context.isDark ? LucideIcons.sun : LucideIcons.moon,
-                  size: 19,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: BarzSpacing.xl),
+          HubToolbar(onRefresh: onRefresh),
+          SizedBox(height: compact ? 26 : 31),
           Row(
             children: [
               if (onBack != null)
-                BackButton(
-                  onPressed: onBack,
-                  color: colors.labelPrimary,
-                  style: IconButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    alignment: AlignmentDirectional.centerStart,
+                Transform.translate(
+                  offset: const Offset(-10, 0),
+                  child: HubIconButton(
+                    icon: LucideIcons.arrow_left,
+                    size: 22,
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).backButtonTooltip,
+                    onPressed: onBack,
                   ),
                 ),
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: Text(title, style: context.hubHeading(28)),
+                  child: Text(
+                    title,
+                    style: context.hubHeading(size, spacing: -1.2),
+                  ),
                 ),
               ),
             ],
           ),
-          if (subtitle != null) ...[
-            const SizedBox(height: BarzSpacing.md),
-            subtitle!,
-          ],
+          if (subtitle != null) ...[const SizedBox(height: 14), subtitle!],
+        ],
+      ),
+    );
+  }
+}
+
+class HubToolbar extends StatelessWidget {
+  const HubToolbar({super.key, this.onRefresh});
+
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Row(
+      children: [
+        const _Wordmark(),
+        if (!context.hubNarrow) ...[
+          const SizedBox(width: 15),
+          SizedBox(
+            width: 1,
+            height: 15,
+            child: ColoredBox(color: context.hubBorder),
+          ),
+          const SizedBox(width: 15),
+          Expanded(
+            child: ExcludeSemantics(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  '${l10n.cart_section_title} & ${l10n.cart_orders_title}'
+                      .toUpperCase(),
+                  maxLines: 1,
+                  textScaler: TextScaler.noScaling,
+                  style: context.hubMuted(10).copyWith(letterSpacing: 1.4),
+                ),
+              ),
+            ),
+          ),
+        ] else
+          const Spacer(),
+        if (onRefresh != null) ...[
+          HubIconButton(
+            icon: LucideIcons.refresh_cw,
+            size: 18,
+            tooltip: l10n.cart_refresh,
+            onPressed: onRefresh,
+          ),
+          const SizedBox(width: 5),
+        ],
+        HubIconButton(
+          icon: context.isDark ? LucideIcons.sun : LucideIcons.moon,
+          size: 19,
+          outlined: true,
+          tooltip: l10n.order_toggle_theme,
+          onPressed: () => context.read<ThemeCubit>().toggleTheme(),
+        ),
+      ],
+    );
+  }
+}
+
+class _Wordmark extends StatelessWidget {
+  const _Wordmark();
+
+  @override
+  Widget build(BuildContext context) {
+    TextStyle brand(double size, double spacing) => context
+        .hubHeading(size, spacing: spacing)
+        .copyWith(fontWeight: FontWeight.w700, height: 1);
+    return ExcludeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('dobar', textScaler: TextScaler.noScaling, style: brand(31, -2)),
+          const SizedBox(width: 3),
+          Text('®', textScaler: TextScaler.noScaling, style: brand(10, 0)),
         ],
       ),
     );
@@ -129,14 +168,14 @@ class CheckinContextLine extends StatelessWidget {
     ].join(' · ');
     return Row(
       children: [
-        Icon(LucideIcons.map_pin, size: 16, color: context.hubAccent),
-        const SizedBox(width: BarzSpacing.sm),
+        Icon(LucideIcons.map_pin, size: 15, color: context.hubAccent),
+        const SizedBox(width: 7),
         Expanded(
           child: Text.rich(
             emphasize(text, [
               checkin.barName,
-            ], context.hubText(13, weight: FontWeight.w500)),
-            style: context.hubMuted(13),
+            ], context.hubText(12, weight: FontWeight.w500)),
+            style: context.hubMuted(12),
           ),
         ),
         const SizedBox(width: BarzSpacing.sm),

@@ -1,5 +1,6 @@
 import 'package:barz/core/design/components/press_scale.dart';
 import 'package:barz/core/design/design_system.dart';
+import 'package:barz/features/cart/presentation/widgets/hub_motion.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_badge.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -11,15 +12,30 @@ extension HubStyle on BuildContext {
   Color get hubAccent =>
       isDark ? dobarColors.buttonPrimary : dobarColors.labelPrimary;
 
+  Color get hubFill => isDark
+      ? dobarColors.surfaceElevated
+      : Color.lerp(dobarColors.surface, dobarColors.surfaceElevated, 0.3)!;
+
+  bool get hubCompact => MediaQuery.sizeOf(this).width <= 420;
+
+  bool get hubNarrow => MediaQuery.sizeOf(this).width <= 350;
+
+  bool get hubWide => MediaQuery.sizeOf(this).width >= 700;
+
+  bool get hubLargeText => MediaQuery.textScalerOf(this).scale(1) > 1.3;
+
+  double get hubGutter => hubCompact ? 18 : 24;
+
   Color get hubError => Theme.of(this).colorScheme.error;
 
-  TextStyle hubHeading(double size) => GoogleFonts.spaceGrotesk(
-    fontSize: size,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -size * 0.025,
-    height: 1.2,
-    color: dobarColors.labelPrimary,
-  );
+  TextStyle hubHeading(double size, {double spacing = 0}) =>
+      GoogleFonts.spaceGrotesk(
+        fontSize: size,
+        fontWeight: FontWeight.w600,
+        letterSpacing: spacing,
+        height: 1.2,
+        color: dobarColors.labelPrimary,
+      );
 
   TextStyle hubText(
     double size, {
@@ -28,15 +44,24 @@ extension HubStyle on BuildContext {
   }) => GoogleFonts.inter(
     fontSize: size,
     fontWeight: weight,
-    height: 1.45,
+    height: 1.5,
     color: color ?? dobarColors.labelPrimary,
   );
 
   TextStyle hubMuted(double size) =>
       hubText(size, color: dobarColors.labelSecondary);
+
+  WidgetStateProperty<BorderSide> hubSide([Color? color]) =>
+      WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: dobarColors.buttonPrimary, width: 2)
+            : color == null
+            ? BorderSide.none
+            : BorderSide(color: color),
+      );
 }
 
-class HubCard extends StatelessWidget {
+class HubCard extends StatefulWidget {
   const HubCard({
     super.key,
     required this.child,
@@ -53,16 +78,94 @@ class HubCard extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<HubCard> createState() => _HubCardState();
+}
+
+class _HubCardState extends State<HubCard> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
-    final content = Padding(padding: padding, child: child);
-    return Material(
-      color: context.dobarColors.surface,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: borderColor ?? context.hubBorder),
+    final content = Padding(padding: widget.padding, child: widget.child);
+    final rest = widget.borderColor ?? context.hubBorder;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: _hovered || _focused ? 1 : 0),
+      duration: orderBadgeMotion(context, 300),
+      builder: (context, emphasis, child) => Material(
+        color: context.dobarColors.surface,
+        clipBehavior: Clip.antiAlias,
+        animationDuration: Duration.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(widget.radius),
+          side: BorderSide(
+            color: Color.lerp(
+              rest,
+              context.dobarColors.buttonPrimary,
+              emphasis,
+            )!,
+          ),
+        ),
+        child: child,
       ),
-      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+      child: widget.onTap == null
+          ? content
+          : InkWell(
+              onTap: widget.onTap,
+              onHover: (hovered) => setState(() => _hovered = hovered),
+              onFocusChange: (focused) => setState(() => _focused = focused),
+              child: content,
+            ),
+    );
+  }
+}
+
+class HubIconButton extends StatelessWidget {
+  const HubIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.size = 20,
+    this.outlined = false,
+    this.hoverColor,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double size;
+  final bool outlined;
+  final Color? hoverColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.dobarColors;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: size),
+      style: ButtonStyle(
+        fixedSize: const WidgetStatePropertyAll(
+          Size.square(TouchTargets.minimum),
+        ),
+        minimumSize: const WidgetStatePropertyAll(
+          Size.square(TouchTargets.minimum),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: context.hubSide(outlined ? context.hubBorder : null),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered)
+              ? context.hubFill
+              : Colors.transparent,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered)
+              ? hoverColor ?? colors.labelPrimary
+              : colors.labelSecondary,
+        ),
+      ),
     );
   }
 }
@@ -73,11 +176,15 @@ class HubPrimaryButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.trailing,
+    this.fontSize = 12,
+    this.padding = const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? trailing;
+  final double fontSize;
+  final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) {
@@ -93,23 +200,21 @@ class HubPrimaryButton extends StatelessWidget {
           disabledForegroundColor: colors.buttonOnPrimary.withValues(
             alpha: 0.7,
           ),
+          overlayColor: Colors.white,
           minimumSize: const Size(0, TouchTargets.comfortable),
-          padding: const EdgeInsets.symmetric(
-            horizontal: BarzSpacing.lg,
-            vertical: BarzSpacing.md,
-          ),
+          padding: padding,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(BarzRadii.lg),
           ),
-          textStyle: context.hubText(14, weight: FontWeight.w700),
-        ),
+          textStyle: context.hubText(fontSize, weight: FontWeight.w700),
+        ).copyWith(side: context.hubSide()),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Flexible(child: Text(label, textAlign: TextAlign.center)),
             if (trailing != null) ...[
-              const SizedBox(width: BarzSpacing.sm),
+              const SizedBox(width: 10),
               Icon(trailing, size: 18),
             ],
           ],
@@ -137,12 +242,11 @@ class HubSecondaryButton extends StatelessWidget {
         foregroundColor: context.dobarColors.labelPrimary,
         minimumSize: const Size(0, TouchTargets.comfortable),
         padding: const EdgeInsets.all(BarzSpacing.md),
-        side: BorderSide(color: context.hubBorder),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(BarzRadii.lg),
         ),
-        textStyle: context.hubText(14, weight: FontWeight.w600),
-      ),
+        textStyle: context.hubText(12, weight: FontWeight.w600),
+      ).copyWith(side: context.hubSide(context.hubBorder)),
       child: Text(label, textAlign: TextAlign.center),
     ),
   );
@@ -163,19 +267,31 @@ class HubTextLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextButton(
     onPressed: onPressed,
-    style: TextButton.styleFrom(
-      foregroundColor: context.dobarColors.labelPrimary,
-      minimumSize: const Size(TouchTargets.minimum, TouchTargets.minimum),
-      padding: const EdgeInsets.symmetric(horizontal: BarzSpacing.xs),
-      textStyle: context.hubText(13, weight: FontWeight.w600),
-    ),
+    style:
+        TextButton.styleFrom(
+          foregroundColor: context.dobarColors.labelPrimary,
+          minimumSize: const Size(TouchTargets.minimum, TouchTargets.minimum),
+          padding: EdgeInsets.zero,
+          overlayColor: Colors.transparent,
+        ).copyWith(
+          side: context.hubSide(),
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => context
+                .hubText(11, weight: FontWeight.w600)
+                .copyWith(
+                  decoration: states.contains(WidgetState.hovered)
+                      ? TextDecoration.underline
+                      : null,
+                ),
+          ),
+        ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(child: Text(label)),
         if (trailing != null) ...[
-          const SizedBox(width: BarzSpacing.xs),
-          Icon(trailing, size: 16),
+          const SizedBox(width: 5),
+          Icon(trailing, size: 14),
         ],
       ],
     ),
@@ -196,7 +312,7 @@ class HubSectionHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: BarzSpacing.md),
+    padding: const EdgeInsets.only(bottom: 15),
     child: SizedBox(
       width: double.infinity,
       child: Wrap(
@@ -209,10 +325,16 @@ class HubSectionHeading extends StatelessWidget {
             children: [
               Semantics(
                 header: true,
-                child: Text(title, style: context.hubHeading(20)),
+                child: Text(
+                  title,
+                  style: context.hubHeading(18, spacing: -0.3),
+                ),
               ),
               if (subtitle != null)
-                Text(subtitle!, style: context.hubMuted(13)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(subtitle!, style: context.hubMuted(11)),
+                ),
             ],
           ),
           ?trailing,
@@ -226,13 +348,13 @@ class HubNotice extends StatelessWidget {
   const HubNotice({
     super.key,
     required this.message,
-    required this.icon,
+    this.icon,
     this.onRetry,
     this.isError = false,
   });
 
   final String message;
-  final IconData icon;
+  final IconData? icon;
   final VoidCallback? onRetry;
   final bool isError;
 
@@ -242,21 +364,22 @@ class HubNotice extends StatelessWidget {
     container: true,
     child: HubCard(
       radius: BarzRadii.lg,
-      borderColor: isError ? context.hubError.withValues(alpha: 0.5) : null,
+      borderColor: isError ? context.hubError.withValues(alpha: 0.4) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                icon,
-                size: 18,
-                color: isError
-                    ? context.hubError
-                    : context.dobarColors.labelSecondary,
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: context.dobarColors.labelSecondary),
+                const SizedBox(width: BarzSpacing.sm),
+              ],
+              Expanded(
+                child: Text(
+                  message,
+                  style: isError ? context.hubText(12) : context.hubMuted(12),
+                ),
               ),
-              const SizedBox(width: BarzSpacing.sm),
-              Expanded(child: Text(message, style: context.hubText(13))),
             ],
           ),
           if (onRetry != null)
@@ -271,27 +394,23 @@ class HubNotice extends StatelessWidget {
 }
 
 class HubSkeleton extends StatelessWidget {
-  const HubSkeleton({super.key, this.leadingHeight = 72});
+  const HubSkeleton({super.key, this.leadingHeight = 65});
 
   final double leadingHeight;
 
   @override
   Widget build(BuildContext context) => Semantics(
     label: AppLocalizations.of(context)!.cart_updating,
-    child: TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.4, end: 1),
-      duration: orderBadgeMotion(context, 600),
-      builder: (context, opacity, child) =>
-          Opacity(opacity: opacity, child: child),
+    child: HubPulse(
       child: Column(
+        spacing: 12,
         children: [
-          for (final height in [leadingHeight, 72.0, 72.0])
+          for (final height in [leadingHeight, 65.0, 65.0])
             Container(
               height: height,
-              margin: const EdgeInsets.only(bottom: BarzSpacing.md),
               decoration: BoxDecoration(
-                color: context.hubBorder.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(BarzRadii.xl),
+                color: context.hubFill,
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
         ],

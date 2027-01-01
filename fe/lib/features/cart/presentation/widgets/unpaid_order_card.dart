@@ -28,7 +28,7 @@ class UnpaidOrderCard extends StatelessWidget {
     return HubCard(
       radius: 18,
       padding: const EdgeInsets.all(BarzSpacing.xl),
-      borderColor: context.dobarColors.buttonPrimary,
+      borderColor: context.dobarColors.buttonPrimary.withValues(alpha: 0.7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -36,11 +36,11 @@ class UnpaidOrderCard extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Icon(
               LucideIcons.credit_card,
-              size: 26,
+              size: 25,
               color: context.hubAccent,
             ),
           ),
-          const SizedBox(height: BarzSpacing.md),
+          const SizedBox(height: 16),
           Semantics(
             header: true,
             child: Text(
@@ -49,10 +49,10 @@ class UnpaidOrderCard extends StatelessWidget {
             ),
           ),
           if (summary.isNotEmpty) ...[
-            const SizedBox(height: BarzSpacing.md),
-            Text(summary, style: context.hubMuted(13)),
+            const SizedBox(height: 16),
+            Text(summary, style: context.hubMuted(12)),
           ],
-          const SizedBox(height: BarzSpacing.md),
+          const SizedBox(height: 16),
           Text(
             formatBrl(result.total),
             style: context.hubText(
@@ -64,7 +64,7 @@ class UnpaidOrderCard extends StatelessWidget {
           const SizedBox(height: BarzSpacing.lg),
           HubPrimaryButton(
             label: l10n.checkout_resume_payment,
-            trailing: LucideIcons.arrow_right,
+            trailing: LucideIcons.arrow_up_right,
             onPressed: onResume,
           ),
         ],

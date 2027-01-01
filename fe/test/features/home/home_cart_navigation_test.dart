@@ -13,6 +13,7 @@ import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart'
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:barz/ui/screens/home_wireframe.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -125,14 +126,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(FilledButton), findsOneWidget);
 
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byIcon(LucideIcons.arrow_left));
     await tester.pumpAndSettle();
     expect(shortcut, findsOneWidget);
     expect((cart.state as CheckoutSuccess).result.orderId, 42);
 
     await tester.tap(shortcut);
     await tester.pumpAndSettle();
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.byIcon(LucideIcons.arrow_left), findsOneWidget);
     expect(find.byType(FilledButton), findsOneWidget);
   });
 }

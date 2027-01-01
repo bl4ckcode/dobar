@@ -22,7 +22,9 @@ The React export below was translated to Flutter on 2027-01-01. Device checks ar
 ## Deviations from the export
 
 - Cart lines show a generic icon and no description: the cart contract carries neither.
-- "Adicionar mais itens" has a solid border instead of a dashed one.
+- The toolbar caption ("Carrinho & seus pedidos") also shows on phones from 351px wide, scaled to fit one line. The export hides it at 420px and below.
+- Light mode keeps the app's warm page background instead of pure white.
+- Refreshing shows the "updated" message only after the cart and orders really reload.
 - The focused cart omits the second "Carrinho" heading, because the page title and venue line already say it.
 - The shell keeps its existing navigation bar and check-in button.
 - Coupon entry says it is not available yet instead of simulating a discount.

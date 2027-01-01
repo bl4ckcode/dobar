@@ -23,69 +23,82 @@ class CartItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final change = onQuantityChanged;
-    final stacked =
-        MediaQuery.textScalerOf(context).scale(1) > 1.3 ||
-        MediaQuery.sizeOf(context).width < 360;
+    final compact = context.hubCompact;
+    final narrow = context.hubNarrow;
+    final stacked = narrow || context.hubLargeText;
+    final gap = compact ? 10.0 : 13.0;
     final remove = change == null
         ? null
-        : IconButton(
-            tooltip: l10n.cart_item_remove_named(item.menuItemName),
-            onPressed: () => change(0),
-            color: context.dobarColors.labelSecondary,
-            icon: const Icon(LucideIcons.trash, size: 17),
+        : Transform.translate(
+            offset: stacked ? Offset.zero : const Offset(8, -5),
+            child: HubIconButton(
+              icon: LucideIcons.trash,
+              size: 16,
+              hoverColor: context.hubError,
+              tooltip: l10n.cart_item_remove_named(item.menuItemName),
+              onPressed: () => change(0),
+            ),
           );
     final quantity = change == null
-        ? Text('× ${item.quantity}', style: context.hubText(14))
+        ? Text('× ${item.quantity}', style: context.hubText(16))
         : _QuantityStepper(
             item: item,
             canIncrease: !unavailable,
             onChanged: change,
           );
     final summary = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          width: 64,
-          height: 72,
+          width: narrow
+              ? 64
+              : compact
+              ? 60
+              : 68,
+          height: narrow
+              ? 64
+              : compact
+              ? 68
+              : 76,
           decoration: BoxDecoration(
-            color: context.dobarColors.buttonPrimary.withValues(
-              alpha: context.isDark ? 0.1 : 0.25,
-            ),
+            color: context.hubFill,
             borderRadius: BorderRadius.circular(BarzRadii.lg),
           ),
           child: Icon(
             LucideIcons.utensils_crossed,
-            size: 28,
-            color: context.hubAccent,
+            size: 30,
+            color: context.dobarColors.labelSecondary,
           ),
         ),
-        const SizedBox(width: BarzSpacing.md),
+        SizedBox(width: gap),
         Expanded(
           child: Opacity(
-            opacity: unavailable ? 0.7 : 1,
+            opacity: unavailable ? 0.6 : 1,
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   item.menuItemName,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: context.hubHeading(15),
+                  style: context.hubHeading(compact ? 13 : 14),
                 ),
                 const SizedBox(height: BarzSpacing.sm),
                 Text(
                   formatBrl(item.unitPrice),
                   style: context.hubText(
-                    15,
+                    14,
                     color: context.hubAccent,
                     weight: FontWeight.w600,
                   ),
                 ),
-                if (unavailable)
+                if (unavailable) ...[
+                  const SizedBox(height: BarzSpacing.sm),
                   Text(
                     l10n.cart_item_unavailable,
-                    style: context.hubText(12, color: context.hubError),
+                    style: context.hubText(11, color: context.hubError),
                   ),
+                ],
               ],
             ),
           ),
@@ -93,27 +106,32 @@ class CartItemCard extends StatelessWidget {
       ],
     );
     return HubCard(
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(compact ? 12 : 15),
       child: stacked
           ? Column(
               children: [
                 summary,
-                const SizedBox(height: BarzSpacing.sm),
+                SizedBox(height: gap),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [remove ?? const SizedBox.shrink(), quantity],
                 ),
               ],
             )
-          : Row(
-              children: [
-                Expanded(child: summary),
-                const SizedBox(width: BarzSpacing.sm),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [?remove, quantity],
-                ),
-              ],
+          : IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: summary),
+                  SizedBox(width: gap),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    spacing: compact ? 5 : 8,
+                    children: [?remove, quantity],
+                  ),
+                ],
+              ),
             ),
     );
   }
@@ -142,11 +160,11 @@ class _QuantityStepper extends StatelessWidget {
           onPressed: () => onChanged(item.quantity - 1),
         ),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 28),
+          constraints: BoxConstraints(minWidth: context.hubCompact ? 22 : 27),
           child: Text(
             '${item.quantity}',
             textAlign: TextAlign.center,
-            style: context.hubText(14, weight: FontWeight.w600),
+            style: context.hubText(12, weight: FontWeight.w600),
           ),
         ),
         _StepButton(
@@ -181,15 +199,17 @@ class _StepButton extends StatelessWidget {
         width: TouchTargets.minimum,
         height: TouchTargets.minimum,
       ),
-      style: IconButton.styleFrom(
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        side: BorderSide(
-          color: onPressed == null
-              ? context.hubBorder
-              : context.dobarColors.buttonPrimary,
-        ),
-      ),
-      icon: Icon(icon, size: 16),
+      style:
+          IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ).copyWith(
+            side: context.hubSide(
+              context.dobarColors.buttonPrimary.withValues(
+                alpha: onPressed == null ? 0.3 : 0.7,
+              ),
+            ),
+          ),
+      icon: Icon(icon, size: 15),
     ),
   );
 }

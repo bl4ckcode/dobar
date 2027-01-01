@@ -26,6 +26,14 @@ Color orderStatusAccent(BuildContext context, OrderStatus status) =>
             : context.dobarColors.labelPrimary,
     };
 
+Color orderStatusTint(BuildContext context, OrderStatus status) =>
+    switch (status) {
+      OrderStatus.ready ||
+      OrderStatus.completed ||
+      OrderStatus.cancelled => orderStatusAccent(context, status),
+      _ => context.dobarColors.buttonPrimary,
+    };
+
 int orderStatusStep(OrderStatus status) => switch (status) {
   OrderStatus.pending || OrderStatus.confirmed => 1,
   OrderStatus.preparing => 2,

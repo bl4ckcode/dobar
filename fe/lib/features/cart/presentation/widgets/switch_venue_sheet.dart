@@ -35,8 +35,12 @@ Future<bool> confirmCartVenue(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
     backgroundColor: context.dobarColors.surface,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      side: BorderSide(color: context.hubBorder),
+    ),
     constraints: const BoxConstraints(maxWidth: 480),
     builder: (_) => SwitchVenueSheet(
       itemCount: resolved.cart.items.length,
@@ -78,22 +82,40 @@ class SwitchVenueSheet extends StatelessWidget {
         ? l10n.cart_switch_body_unnamed(items, itemName, newVenueName)
         : l10n.cart_switch_body(items, venue, itemName, newVenueName);
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+      padding: const EdgeInsets.fromLTRB(25, 13, 25, 25),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Center(
+            child: Container(
+              width: 35,
+              height: 4,
+              decoration: BoxDecoration(
+                color: context.dobarColors.labelSecondary.withValues(
+                  alpha: 0.4,
+                ),
+                borderRadius: BorderRadius.circular(BarzRadii.full),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                width: 54,
-                height: 54,
+                width: 55,
+                height: 55,
                 decoration: BoxDecoration(
                   color: context.dobarColors.buttonPrimary.withValues(
-                    alpha: context.isDark ? 0.1 : 0.25,
+                    alpha: 0.1,
                   ),
                   borderRadius: BorderRadius.circular(BarzRadii.xl),
+                  border: Border.all(
+                    color: context.dobarColors.buttonPrimary.withValues(
+                      alpha: 0.3,
+                    ),
+                  ),
                 ),
                 child: Icon(
                   LucideIcons.shopping_cart,
@@ -101,35 +123,37 @@ class SwitchVenueSheet extends StatelessWidget {
                   color: context.hubAccent,
                 ),
               ),
-              IconButton(
+              HubIconButton(
+                icon: LucideIcons.x,
                 tooltip: l10n.close,
-                color: context.dobarColors.labelSecondary,
                 onPressed: () => Navigator.pop(context, false),
-                icon: const Icon(LucideIcons.x, size: 20),
               ),
             ],
           ),
           const SizedBox(height: 20),
           Semantics(
             header: true,
-            child: Text(l10n.cart_switch_title, style: context.hubHeading(26)),
+            child: Text(
+              l10n.cart_switch_title,
+              style: context.hubHeading(26, spacing: -0.5),
+            ),
           ),
-          const SizedBox(height: BarzSpacing.md),
+          const SizedBox(height: 20),
           Text.rich(
             emphasize(body, [
               items,
               ?venue,
               itemName,
               newVenueName,
-            ], context.hubText(14, weight: FontWeight.w600)),
-            style: context.hubMuted(14),
+            ], context.hubText(13, weight: FontWeight.w500)),
+            style: context.hubMuted(13).copyWith(height: 1.8),
           ),
-          const SizedBox(height: BarzSpacing.xl),
+          const SizedBox(height: 20),
           HubPrimaryButton(
             label: l10n.cart_switch_confirm,
             onPressed: () => Navigator.pop(context, true),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 20),
           HubSecondaryButton(
             label: l10n.cart_switch_keep,
             onPressed: () => Navigator.pop(context, false),

@@ -1712,6 +1712,8 @@
     }
   },
   "cart_refresh": "Refresh",
+  "cart_refreshed": "Orders and cart refreshed",
+  "cart_review_next_step": "Review everything in the next step",
   "cart_offline": "You are offline. Showing what was saved on this device.",
   "cart_load_error": "Unable to update your cart.",
   "cart_price_changed": "An item price has changed. Check the new total.",

@@ -3,6 +3,7 @@ import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/presentation/cart_hub_view.dart';
 import 'package:barz/features/cart/presentation/widgets/cart_extras.dart';
 import 'package:barz/features/cart/presentation/widgets/cart_item_card.dart';
+import 'package:barz/features/cart/presentation/widgets/dashed_border.dart';
 import 'package:barz/features/cart/presentation/widgets/hub_primitives.dart';
 import 'package:barz/features/checkin/domain/models/checkin_model.dart';
 import 'package:barz/l10n/app_localizations.dart';
@@ -48,20 +49,12 @@ class CartSection extends StatelessWidget {
       if (cart.syncFailed)
         HubNotice(
           message: l10n.cart_load_error,
-          icon: LucideIcons.circle_alert,
           isError: true,
           onRetry: onRetry,
         ),
-      if (priceChanged)
-        HubNotice(
-          message: l10n.cart_price_changed,
-          icon: LucideIcons.circle_alert,
-        ),
+      if (priceChanged) HubNotice(message: l10n.cart_price_changed),
       if (cart.hasItemIssues)
-        HubNotice(
-          message: l10n.cart_item_unavailable_notice,
-          icon: LucideIcons.circle_alert,
-        ),
+        HubNotice(message: l10n.cart_item_unavailable_notice),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,14 +64,14 @@ class CartSection extends StatelessWidget {
             title: l10n.cart_section_title,
             subtitle: venueName,
             trailing: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(BarzRadii.full),
                 border: Border.all(color: context.hubBorder),
               ),
               child: Text(
                 l10n.cart_items(cart.items.length),
-                style: context.hubMuted(12),
+                style: context.hubMuted(10),
               ),
             ),
           ),
@@ -89,13 +82,14 @@ class CartSection extends StatelessWidget {
             onCheckin: onCheckin,
             onOpenCheckinMenu: onOpenCheckinMenu,
           ),
-          const SizedBox(height: BarzSpacing.md),
+          const SizedBox(height: 15),
         ] else
           for (final notice in notices) ...[
             notice,
             const SizedBox(height: BarzSpacing.md),
           ],
-        for (final item in cart.items) ...[
+        for (final (index, item) in cart.items.indexed) ...[
+          if (index > 0) const SizedBox(height: 10),
           CartItemCard(
             key: ValueKey(item.menuItemId),
             item: item,
@@ -104,11 +98,11 @@ class CartSection extends StatelessWidget {
                 ? (quantity) => onQuantityChanged(item, quantity)
                 : null,
           ),
-          const SizedBox(height: 10),
         ],
         if (panel.editable) ...[
+          const SizedBox(height: 12),
           _AddMoreButton(onPressed: onAddMore),
-          const SizedBox(height: BarzSpacing.lg),
+          const SizedBox(height: 18),
           CartExtras(notes: notes),
           if (state.activePromotions.isNotEmpty) ...[
             const SizedBox(height: 20),
@@ -130,34 +124,38 @@ class _AddMoreButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => OutlinedButton(
-    onPressed: onPressed,
-    style: OutlinedButton.styleFrom(
-      foregroundColor: context.dobarColors.labelPrimary,
-      minimumSize: const Size(0, TouchTargets.comfortable),
-      side: BorderSide(color: context.hubBorder),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BarzRadii.lg),
-      ),
-      textStyle: context.hubText(13, weight: FontWeight.w500),
-    ),
-    child: Row(
-      children: [
-        const SizedBox(width: 17),
-        Expanded(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(LucideIcons.plus, size: 17),
-              const SizedBox(width: BarzSpacing.sm),
-              Flexible(
-                child: Text(AppLocalizations.of(context)!.cart_add_more),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => DashedBorder(
+    color: context.hubBorder,
+    radius: BarzRadii.lg,
+    child: TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: context.dobarColors.labelPrimary,
+        minimumSize: const Size(0, TouchTargets.comfortable),
+        padding: const EdgeInsets.symmetric(horizontal: BarzSpacing.md),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(BarzRadii.lg),
         ),
-        const Icon(LucideIcons.chevron_right, size: 17),
-      ],
+        textStyle: context.hubText(11, weight: FontWeight.w500),
+      ).copyWith(side: context.hubSide()),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(LucideIcons.plus, size: 17),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(AppLocalizations.of(context)!.cart_add_more),
+                ),
+              ],
+            ),
+          ),
+          const Icon(LucideIcons.chevron_right, size: 17),
+        ],
+      ),
     ),
   );
 }
@@ -194,23 +192,26 @@ class _ReadOnlyNotice extends StatelessWidget {
             emphasize(message, [
               ?venue,
               ?current,
-            ], context.hubText(14, weight: FontWeight.w600)),
-            style: context.hubText(14),
+            ], context.hubText(12, weight: FontWeight.w500)),
+            style: context.hubText(12),
           ),
-          const SizedBox(height: BarzSpacing.md),
+          const SizedBox(height: 10),
           HubPrimaryButton(
             label: current == null || venue == null
                 ? l10n.checkin_confirm
                 : l10n.cart_checkin_at_venue(venue),
             onPressed: onCheckin,
           ),
-          if (current != null)
-            Center(
+          if (current != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
               child: HubTextLink(
                 label: l10n.cart_menu_of(current),
                 onPressed: onOpenCheckinMenu,
               ),
             ),
+          ],
         ],
       ),
     );

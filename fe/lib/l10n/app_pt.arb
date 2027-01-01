@@ -1391,6 +1391,8 @@
   "cart_section_title": "Carrinho",
   "cart_checkin_at": "Você está no {venue}",
   "cart_refresh": "Atualizar",
+  "cart_refreshed": "Pedidos e carrinho atualizados",
+  "cart_review_next_step": "Você revisa tudo na próxima etapa",
   "cart_offline": "Você está offline. Mostrando o que está salvo neste aparelho.",
   "cart_load_error": "Não foi possível atualizar o carrinho.",
   "cart_price_changed": "O preço de um item mudou. Confira o novo total.",

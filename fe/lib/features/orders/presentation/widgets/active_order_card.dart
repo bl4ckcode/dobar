@@ -24,19 +24,46 @@ class ActiveOrderCard extends StatelessWidget {
     final order = entry.order;
     final status = entry.status;
     final accent = orderStatusAccent(context, status);
-    final rest = context.dobarColors.buttonPrimary.withValues(alpha: 0.4);
+    final rest = context.dobarColors.buttonPrimary.withValues(alpha: 0.34);
+    final compact = context.hubCompact;
+    final largeText = context.hubLargeText;
+    final summary = Text(
+      orderItemsSummary(order),
+      maxLines: largeText ? null : 1,
+      overflow: largeText ? null : TextOverflow.ellipsis,
+      style: context.hubMuted(11),
+    );
+    final total = Text(
+      formatBrl(order.totalPrice),
+      style: context.hubText(15, weight: FontWeight.w700),
+    );
+    final track = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            l10n.order_track_action,
+            style: context.hubText(10, weight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(width: 3),
+        Icon(
+          LucideIcons.chevron_right,
+          size: 15,
+          color: context.dobarColors.labelPrimary,
+        ),
+      ],
+    );
     return TweenAnimationBuilder<Color?>(
       key: ValueKey((order.id, status == OrderStatus.ready)),
       tween: ColorTween(
         begin: status == OrderStatus.ready ? pixGreen : rest,
-        end: status == OrderStatus.cancelled
-            ? context.hubError.withValues(alpha: 0.4)
-            : rest,
+        end: rest,
       ),
       duration: orderBadgeMotion(context, 500),
       builder: (context, border, child) => HubCard(
         radius: 20,
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(compact ? 18 : 22),
         borderColor: border,
         onTap: onTap,
         child: child!,
@@ -51,7 +78,7 @@ class ActiveOrderCard extends StatelessWidget {
                   orderTitle(l10n, order),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: context.hubText(14, weight: FontWeight.w600),
+                  style: context.hubText(12, weight: FontWeight.w600),
                 ),
               ),
               Icon(
@@ -61,9 +88,9 @@ class ActiveOrderCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: BarzSpacing.xs),
+          const SizedBox(height: 5),
           _OrderMeta(number: order.id, createdAt: order.createdAt),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
           Semantics(
             liveRegion: true,
             child: AnimatedSwitcher(
@@ -80,57 +107,37 @@ class ActiveOrderCard extends StatelessWidget {
             ),
           ),
           if (status != OrderStatus.cancelled) ...[
-            const SizedBox(height: 20),
+            const SizedBox(height: 23),
             _OrderProgress(status: status),
           ],
-          Divider(height: 36, color: context.hubBorder),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  orderItemsSummary(order),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.hubMuted(13),
-                ),
-              ),
-              const SizedBox(width: BarzSpacing.md),
-              Text(
-                formatBrl(order.totalPrice),
-                style: context.hubText(16, weight: FontWeight.w700),
-              ),
-            ],
-          ),
-          const SizedBox(height: BarzSpacing.lg),
-          SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: BarzSpacing.md,
-              runSpacing: BarzSpacing.sm,
+          const SizedBox(height: 23),
+          Divider(height: 1, color: context.hubBorder),
+          const SizedBox(height: 15),
+          if (largeText) ...[
+            summary,
+            const SizedBox(height: 12),
+            total,
+          ] else
+            Row(
               children: [
-                _ConnectionHint(entry: entry),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        l10n.order_track_action,
-                        style: context.hubText(12, weight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: BarzSpacing.xs),
-                    Icon(
-                      LucideIcons.chevron_right,
-                      size: 16,
-                      color: context.dobarColors.labelPrimary,
-                    ),
-                  ],
-                ),
+                Expanded(child: summary),
+                const SizedBox(width: 12),
+                total,
               ],
             ),
-          ),
+          const SizedBox(height: 18),
+          if (compact || largeText) ...[
+            _ConnectionHint(entry: entry),
+            const SizedBox(height: 10),
+            track,
+          ] else
+            Row(
+              children: [
+                Expanded(child: _ConnectionHint(entry: entry)),
+                const SizedBox(width: 10),
+                track,
+              ],
+            ),
         ],
       ),
     );
@@ -176,7 +183,7 @@ class _OrderMetaState extends State<_OrderMeta> {
         : l10n.order_hours_ago(elapsed.inHours);
     return Text(
       '${l10n.order_number(widget.number)}  ·  $ago',
-      style: context.hubMuted(12),
+      style: context.hubMuted(11),
     );
   }
 }
@@ -198,21 +205,24 @@ class _StatusHeadline extends StatelessWidget {
         status == OrderStatus.ready ||
         status == OrderStatus.completed ||
         status == OrderStatus.cancelled;
+    final tint = orderStatusTint(context, status);
     final icon = Container(
       width: 44,
       height: 44,
       decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.08),
+        color: tint.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: accent.withValues(alpha: 0.28)),
+        border: Border.all(color: tint.withValues(alpha: 0.28)),
       ),
-      child: Icon(orderStatusIcon(status), size: 24, color: accent),
+      child: Icon(orderStatusIcon(status), size: 25, color: accent),
     );
     final label = Text(
       orderStatusLabel(l10n, status),
-      style: context.hubHeading(26).copyWith(color: emphasized ? accent : null),
+      style: context
+          .hubHeading(context.hubCompact ? 24 : 27, spacing: -0.8)
+          .copyWith(color: emphasized ? accent : null),
     );
-    final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final stacked = context.hubLargeText;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -229,7 +239,7 @@ class _StatusHeadline extends StatelessWidget {
             ],
           ),
         const SizedBox(height: 10),
-        Text(orderStatusDescription(l10n, status), style: context.hubMuted(13)),
+        Text(orderStatusDescription(l10n, status), style: context.hubMuted(12)),
       ],
     );
   }
@@ -244,11 +254,11 @@ class _OrderProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final step = orderStatusStep(status);
-    final showLabels = MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+    final showLabels = !context.hubLargeText;
     final labels = [
       l10n.order_stage_ordered,
       l10n.order_stage_preparing,
-      l10n.order_stage_ready,
+      l10n.order_status_ready,
       l10n.order_stage_served,
     ];
     return Semantics(
@@ -278,8 +288,8 @@ class _OrderProgress extends StatelessWidget {
                     Text(
                       label,
                       style: index == step - 1
-                          ? context.hubText(11)
-                          : context.hubMuted(11),
+                          ? context.hubText(9)
+                          : context.hubMuted(9),
                     ),
                   ],
                 ],
@@ -306,7 +316,7 @@ class _ProgressSegment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = !filled
-        ? context.hubBorder
+        ? context.hubFill
         : current && status == OrderStatus.ready
         ? pixGreen
         : current && status == OrderStatus.completed
@@ -342,8 +352,8 @@ class _ConnectionHint extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Wrap(
-      spacing: BarzSpacing.sm,
-      runSpacing: BarzSpacing.xs,
+      spacing: 5,
+      runSpacing: 5,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (entry.status.isActive)
@@ -352,32 +362,30 @@ class _ConnectionHint extends StatelessWidget {
             children: [
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: entry.isLive
-                      ? pixGreen
-                      : context.dobarColors.labelSecondary,
+                  color: pixGreen,
                   shape: BoxShape.circle,
                 ),
-                child: const SizedBox.square(dimension: 6),
+                child: const SizedBox.square(dimension: 5),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Flexible(
                 child: Text(
                   entry.isLive ? l10n.order_live : l10n.order_auto_refresh,
-                  style: context.hubMuted(11),
+                  style: context.hubMuted(9),
                 ),
               ),
             ],
           ),
         if (entry.unseenUpdates > 0)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             decoration: BoxDecoration(
-              color: context.hubBorder,
+              color: context.hubFill,
               borderRadius: BorderRadius.circular(BarzRadii.full),
             ),
             child: Text(
               l10n.order_unseen_updates(entry.unseenUpdates),
-              style: context.hubText(12, weight: FontWeight.w500),
+              style: context.hubMuted(9).copyWith(fontWeight: FontWeight.w500),
             ),
           ),
       ],
@@ -408,14 +416,14 @@ class ActiveOrderStrip extends StatelessWidget {
               size: 18,
               color: orderStatusAccent(context, entry.status),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 9),
             Expanded(
               child: Text(
                 '${l10n.order_number(entry.order.id)} · '
                 '${orderStatusLabel(l10n, entry.status)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: context.hubText(13),
+                style: context.hubText(12),
               ),
             ),
             Icon(

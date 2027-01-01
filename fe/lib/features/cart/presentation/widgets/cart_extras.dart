@@ -1,6 +1,8 @@
 import 'package:barz/core/design/design_system.dart';
 import 'package:barz/features/cart/domain/models/cart_models.dart';
+import 'package:barz/features/cart/presentation/widgets/hub_motion.dart';
 import 'package:barz/features/cart/presentation/widgets/hub_primitives.dart';
+import 'package:barz/features/cart/presentation/widgets/hub_switch.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_badge.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -37,7 +39,9 @@ class _CartExtrasState extends State<CartExtras> {
     );
     return InputDecoration(
       hintText: hint,
-      hintStyle: context.hubMuted(14),
+      hintStyle: context.hubMuted(12),
+      isDense: true,
+      contentPadding: const EdgeInsets.all(12),
       filled: true,
       fillColor: context.dobarColors.background,
       border: border,
@@ -71,13 +75,18 @@ class _CartExtrasState extends State<CartExtras> {
                         controller: _code,
                         onSubmitted: (_) => _applyCoupon(),
                         textCapitalization: TextCapitalization.characters,
-                        style: context.hubText(14),
+                        style: context.hubText(12),
                         decoration: _field(l10n.cart_coupon_hint),
                       ),
                     ),
                     const SizedBox(width: BarzSpacing.sm),
                     HubPrimaryButton(
                       label: l10n.cart_coupon_apply,
+                      fontSize: 11,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 10,
+                      ),
                       onPressed: _applyCoupon,
                     ),
                   ],
@@ -89,7 +98,7 @@ class _CartExtrasState extends State<CartExtras> {
                       liveRegion: true,
                       child: Text(
                         l10n.cart_coupon_not_connected,
-                        style: context.hubText(12, color: context.hubError),
+                        style: context.hubText(11, color: context.hubError),
                       ),
                     ),
                   ),
@@ -104,7 +113,7 @@ class _CartExtrasState extends State<CartExtras> {
             child: TextField(
               controller: widget.notes,
               maxLines: 2,
-              style: context.hubText(14),
+              style: context.hubText(12),
               decoration: _field(l10n.cart_notes_hint),
             ),
           ),
@@ -147,13 +156,13 @@ class _ExpandRowState extends State<_ExpandRow> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 52),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 15),
                 child: Row(
                   children: [
                     Icon(widget.icon, size: 18, color: muted),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 11),
                     Expanded(
-                      child: Text(widget.title, style: context.hubText(14)),
+                      child: Text(widget.title, style: context.hubText(12)),
                     ),
                     AnimatedRotation(
                       turns: _expanded ? 0.5 : 0,
@@ -170,16 +179,13 @@ class _ExpandRowState extends State<_ExpandRow> {
             ),
           ),
         ),
-        AnimatedSize(
-          duration: orderBadgeMotion(context, 250),
-          alignment: Alignment.topCenter,
-          child: _expanded
-              ? Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                  child: widget.child,
-                )
-              : const SizedBox(width: double.infinity),
-        ),
+        if (_expanded)
+          HubReveal(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(15, 0, 15, 15),
+              child: widget.child,
+            ),
+          ),
       ],
     );
   }
@@ -206,17 +212,23 @@ class CartBenefits extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(LucideIcons.sparkles, size: 16, color: colors.labelSecondary),
+            Icon(LucideIcons.sparkles, size: 15, color: colors.labelSecondary),
             const SizedBox(width: BarzSpacing.sm),
             Expanded(
-              child: Text(l10n.cart_benefits, style: context.hubMuted(13)),
+              child: Text(
+                l10n.cart_benefits,
+                style: context
+                    .hubMuted(11)
+                    .copyWith(fontWeight: FontWeight.w500),
+              ),
             ),
           ],
         ),
-        for (final promotion in promotions)
+        for (final (index, promotion) in promotions.indexed) ...[
+          if (index > 0) Divider(height: 1, color: context.hubBorder),
           MergeSemantics(
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: BarzSpacing.xs),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
                 children: [
                   Expanded(
@@ -225,19 +237,21 @@ class CartBenefits extends StatelessWidget {
                       children: [
                         Text(
                           promotion.name,
-                          style: context.hubText(13, weight: FontWeight.w500),
+                          style: context.hubText(11, weight: FontWeight.w500),
                         ),
                         if (promotion.benefit.isNotEmpty)
-                          Text(promotion.benefit, style: context.hubMuted(12)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              promotion.benefit,
+                              style: context.hubMuted(10),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  Switch(
+                  HubSwitch(
                     value: selectedIds.contains(promotion.id),
-                    activeThumbColor: colors.buttonOnPrimary,
-                    activeTrackColor: colors.buttonPrimary,
-                    inactiveThumbColor: colors.labelSecondary,
-                    inactiveTrackColor: context.hubBorder,
                     onChanged: (selected) => onChanged([
                       ...selectedIds.where((id) => id != promotion.id),
                       if (selected) promotion.id,
@@ -247,6 +261,7 @@ class CartBenefits extends StatelessWidget {
               ),
             ),
           ),
+        ],
       ],
     );
   }

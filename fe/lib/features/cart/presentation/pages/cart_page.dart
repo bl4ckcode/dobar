@@ -68,6 +68,7 @@ class _CartPageState extends State<CartPage> {
 
   StreamSubscription<NetworkStatus>? _connectivity;
   bool _offline = false;
+  bool _refreshing = false;
   List<OrderModel>? _loadedOrders;
   bool _ordersFailed = false;
   int _pagedFrom = -1;
@@ -120,12 +121,27 @@ class _CartPageState extends State<CartPage> {
     if (mounted) setState(() => _checkinKnown = true);
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshByHand() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    final updated = await _refreshAll();
+    _refreshing = false;
+    final cart = _cart.state;
+    if (!mounted ||
+        !updated ||
+        _offline ||
+        _orders?.state is OrderError ||
+        (cart is CartLoaded && cart.cart.syncFailed)) {
+      return;
+    }
+    _showToast(AppLocalizations.of(context)!.cart_refreshed);
+  }
+
+  Future<bool> _refreshAll() async {
     _reloadOrders();
     _reloadCart();
-    await Future.wait([
-      _refreshCheckin(),
-      _activeOrders.refresh(),
+    final related = Future.wait([_refreshCheckin(), _activeOrders.refresh()]);
+    final settled = await Future.wait([
       _settled(
         _cart.stream,
         (state) => state is! CartLoaded || !state.isLoading,
@@ -136,15 +152,18 @@ class _CartPageState extends State<CartPage> {
           (state) => state is OrdersLoaded || state is OrderError,
         ),
     ]);
+    await related;
+    return settled.every((done) => done);
   }
 
-  Future<void> _settled<T>(Stream<T> stream, bool Function(T) done) async {
+  Future<bool> _settled<T>(Stream<T> stream, bool Function(T) done) async {
     try {
       await stream.firstWhere(done).timeout(_requestTimeout);
+      return true;
     } on TimeoutException {
-      return;
+      return false;
     } on StateError {
-      return;
+      return false;
     }
   }
 
@@ -303,35 +322,51 @@ class _CartPageState extends State<CartPage> {
     _cart.add(RemoveFromCart(menuItemId: item.menuItemId));
     if (venue == null) return;
     final l10n = AppLocalizations.of(context)!;
+    _showToast(
+      l10n.cart_item_removed,
+      aboveBar: keepsBar,
+      actionLabel: l10n.cart_undo,
+      onAction: () => _cart.add(
+        AddToCart(
+          menuItemId: item.menuItemId,
+          barId: venue,
+          menuItemName: item.menuItemName,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+        ),
+      ),
+    );
+  }
+
+  void _showToast(
+    String message, {
+    bool? aboveBar,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    final hasBar = aboveBar ?? _payable(_panel(_cart.state)) != null;
     _messenger.currentState
       ?..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          persist: false,
-          duration: const Duration(seconds: 6),
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(
-            BarzSpacing.lg,
-            0,
-            BarzSpacing.lg,
-            BarzSpacing.md + (keepsBar ? 0 : _bottomClearance(context)),
-          ),
-          content: Text(l10n.cart_item_removed),
-          action: SnackBarAction(
-            label: l10n.cart_undo,
-            onPressed: () => _cart.add(
-              AddToCart(
-                menuItemId: item.menuItemId,
-                barId: venue,
-                menuItemName: item.menuItemName,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-              ),
-            ),
-          ),
+        hubToast(
+          context,
+          message: message,
+          bottom: BarzSpacing.md + (hasBar ? 0 : _bottomClearance(context)),
+          actionLabel: actionLabel,
+          onAction: onAction,
         ),
       );
   }
+
+  CartPanel _panel(CartState cart) => resolveCartPanel(
+    mode: widget.mode,
+    cart: cart,
+    checkin: _activeCheckin,
+    checkinKnown: _checkinKnown,
+  );
+
+  CartPanelItems? _payable(CartPanel panel) =>
+      panel is CartPanelItems && panel.editable ? panel : null;
 
   Future<void> _resumePayment(CheckoutResult result) async {
     final venue = result.barId;
@@ -454,14 +489,9 @@ class _CartPageState extends State<CartPage> {
     Map<int, String> names,
   ) {
     final checkin = _activeCheckin;
-    final panel = resolveCartPanel(
-      mode: widget.mode,
-      cart: cart,
-      checkin: checkin,
-      checkinKnown: _checkinKnown,
-    );
+    final panel = _panel(cart);
     final orders = _hubOrders();
-    final payable = panel is CartPanelItems && panel.editable ? panel : null;
+    final payable = _payable(panel);
     return ScaffoldMessenger(
       key: _messenger,
       child: Scaffold(
@@ -489,10 +519,13 @@ class _CartPageState extends State<CartPage> {
     CheckinModel? checkin,
     Map<int, String> names,
   ) {
-    final bottom = panel is CartPanelItems && panel.editable
+    final bottom = _payable(panel) != null
         ? BarzSpacing.xl
         : BarzSpacing.xl + _bottomClearance(context);
-    final gutter = math.max(20.0, (MediaQuery.sizeOf(context).width - 560) / 2);
+    final gutter = math.max(
+      context.hubGutter,
+      (MediaQuery.sizeOf(context).width - 552) / 2,
+    );
     final scroll = SingleChildScrollView(
       primary: true,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -515,7 +548,7 @@ class _CartPageState extends State<CartPage> {
     return RefreshIndicator(
       color: context.dobarColors.buttonOnPrimary,
       backgroundColor: context.dobarColors.buttonPrimary,
-      onRefresh: _refreshAll,
+      onRefresh: _refreshByHand,
       child: scroll,
     );
   }
@@ -543,7 +576,7 @@ class _CartPageState extends State<CartPage> {
             ? l10n.cart_orders_title
             : l10n.cart_hub_title,
         subtitle: checkin == null ? null : CheckinContextLine(checkin: checkin),
-        onRefresh: _refreshAll,
+        onRefresh: _refreshByHand,
       );
     }
     final details = switch (panel) {
@@ -560,7 +593,7 @@ class _CartPageState extends State<CartPage> {
       title: l10n.cart_title,
       subtitle: details.isEmpty
           ? null
-          : Text(details.join(' · '), style: context.hubMuted(13)),
+          : Text(details.join(' · '), style: context.hubMuted(12)),
       onBack: () =>
           context.canPop() ? context.pop() : AppRoute.home.go(context),
     );
@@ -591,7 +624,7 @@ class _CartPageState extends State<CartPage> {
       icon: LucideIcons.wifi_off,
     );
     if (_isHub && !_checkinKnown) {
-      return [if (_offline) offline, const HubSkeleton(leadingHeight: 140)];
+      return [if (_offline) offline, const HubSkeleton(leadingHeight: 150)];
     }
     return [
       if (_offline) offline,
@@ -609,7 +642,16 @@ class _CartPageState extends State<CartPage> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            HubSectionHeading(title: l10n.orders_other_active),
+            Semantics(
+              header: true,
+              child: Text(
+                l10n.orders_other_active,
+                style: context
+                    .hubHeading(14)
+                    .copyWith(fontWeight: FontWeight.w500),
+              ),
+            ),
+            const SizedBox(height: 10),
             OrderRows(orders: orders.others, onOpen: _openOrder),
           ],
         ),
@@ -627,7 +669,6 @@ class _CartPageState extends State<CartPage> {
       else if (_isHub && ordersFailed)
         HubNotice(
           message: l10n.orders_load_error,
-          icon: LucideIcons.circle_alert,
           isError: true,
           onRetry: () {
             setState(() => _ordersFailed = false);
@@ -641,7 +682,7 @@ class _CartPageState extends State<CartPage> {
           onSeeAll: () => AppRoute.orders.push<void>(context),
         )
       else if (_isHub && !ordersSettled)
-        const HubSkeleton(leadingHeight: 140),
+        const HubSkeleton(leadingHeight: 150),
     ];
   }
 
@@ -658,7 +699,6 @@ class _CartPageState extends State<CartPage> {
       CartPanelLoading() => const HubSkeleton(),
       CartPanelFailed() => HubNotice(
         message: l10n.cart_load_error,
-        icon: LucideIcons.circle_alert,
         isError: true,
         onRetry: _reloadCart,
       ),

@@ -1,3 +1,4 @@
+import 'package:barz/core/design/theme/barz_theme.dart';
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
@@ -7,6 +8,7 @@ import 'package:barz/features/cart/presentation/widgets/widgets.dart';
 import 'package:barz/features/orders/domain/models/order_model.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_card.dart';
 import 'package:barz/features/orders/presentation/widgets/recent_orders.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'package:dartz/dartz.dart' show Left, Right;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -41,7 +43,7 @@ void main() {
     expect(find.text('Pedido #1021'), findsOneWidget);
     expect(find.textContaining(r'R$'), findsWidgets);
     expect(find.text('Ir para pagamento'), findsOneWidget);
-    expect(find.byType(BackButton), findsNothing);
+    expect(find.byIcon(LucideIcons.arrow_left), findsNothing);
 
     await tester.tap(find.byType(ActiveOrderCard));
     await tester.pumpAndSettle();
@@ -223,6 +225,82 @@ void main() {
     expect(find.text('Ir para pagamento'), findsOneWidget);
   });
 
+  for (final width in [360.0, 402.0, 600.0]) {
+    cartPageTest(
+      'toolbar keeps its caption on one line at ${width.toInt()}px',
+      (tester) async {
+        final harness = CartPageHarness(cart: loadedCart(), checkinBar: 7);
+        await harness.pump(tester, size: Size(width, 874));
+
+        final caption = find.text('CARRINHO & SEUS PEDIDOS');
+        expect(caption, findsOneWidget);
+        expect(find.text('®'), findsOneWidget);
+        expect(
+          tester.getRect(caption).right,
+          lessThan(tester.getRect(find.byIcon(LucideIcons.refresh_cw)).left),
+        );
+        expect(
+          tester.getCenter(caption).dy,
+          moreOrLessEquals(
+            tester.getCenter(find.byIcon(LucideIcons.sun)).dy,
+            epsilon: 1,
+          ),
+        );
+      },
+    );
+  }
+
+  for (final failed in [false, true]) {
+    cartPageTest(
+      'refresh ${failed ? 'failure stays silent' : 'is confirmed'}',
+      (tester) async {
+        final harness = CartPageHarness(
+          cart: loadedCart(),
+          checkinBar: 7,
+          orders: ordersPage(past),
+        );
+        await harness.pump(tester);
+        harness.events.clear();
+        await tester.tap(find.byIcon(LucideIcons.refresh_cw));
+        await tester.pump();
+        expect(harness.events, contains(const SyncCart(force: true)));
+        final settled = loadedCart();
+        harness.emitCart(
+          failed
+              ? settled.copyWith(cart: settled.cart.withSyncFailure())
+              : settled,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Pedidos e carrinho atualizados'),
+          failed ? findsNothing : findsOneWidget,
+        );
+      },
+    );
+  }
+
+  cartPageTest('skeletons pulse until loaded and honour reduced motion', (
+    tester,
+  ) async {
+    Widget page({required bool still}) => MaterialApp(
+      theme: getBarzDarkTheme(),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: still),
+        child: const HubSkeleton(),
+      ),
+    );
+    final harness = CartPageHarness(cart: loadedCart());
+    await harness.pump(tester);
+    await tester.pumpWidget(page(still: false));
+    await tester.pump(const Duration(seconds: 5));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpWidget(page(still: true));
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   cartPageTest('focused mode replaces the hero with a strip', (tester) async {
     final harness = CartPageHarness(
       cart: loadedCart(),
@@ -236,7 +314,7 @@ void main() {
     expect(find.byType(ActiveOrderStrip), findsOneWidget);
     expect(find.byType(ActiveOrderCard), findsNothing);
     expect(find.byType(RecentOrdersSection), findsNothing);
-    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.byIcon(LucideIcons.arrow_left), findsOneWidget);
   });
 
   cartPageTest('empty hub offers check-in and bars', (tester) async {

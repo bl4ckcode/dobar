@@ -5,5 +5,6 @@ export 'cart_section.dart';
 export 'checkout_bar.dart';
 export 'hub_empty_state.dart';
 export 'hub_primitives.dart';
+export 'hub_toast.dart';
 export 'switch_venue_sheet.dart';
 export 'unpaid_order_card.dart';
