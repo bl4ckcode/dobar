@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:barz/core/design/tokens/colors.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import '../../domain/models/checkout_models.dart';
 
 class SavedCardsList extends StatelessWidget {
@@ -16,6 +17,50 @@ class SavedCardsList extends StatelessWidget {
     required this.onSelectCard,
     required this.onAddCard,
     required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.payment_saved_cards,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: isDark ? textOnDark : textPrimary,
+            ),
+          ),
+          for (final card in cards) ...[
+            const SizedBox(height: 12),
+            _SavedCardRow(
+              card: card,
+              isSelected: card.id == selectedCardId,
+              onTap: () => onSelectCard(card.id),
+            ),
+          ],
+          const SizedBox(height: 12),
+          _AddCardRow(isDark: isDark, onTap: onAddCard),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedCardRow extends StatelessWidget {
+  final SavedCard card;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _SavedCardRow({
+    required this.card,
+    required this.isSelected,
+    required this.onTap,
   });
 
   Color _getBrandColor(CardBrand brand) {
@@ -46,183 +91,147 @@ class SavedCardsList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textColor = isDark ? textOnDark : textPrimary;
+    final l10n = AppLocalizations.of(context)!;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            'Saved Cards',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: textColor,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF2B2B2B), Color(0xFF141414)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isSelected ? barzGold : Colors.transparent,
+              width: 2,
+            ),
+            boxShadow: [
+              if (isSelected)
+                BoxShadow(
+                  color: barzGold.withValues(alpha: 0.3),
+                  blurRadius: 10,
+                ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  color: _getBrandColor(card.brand),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  _getBrandText(card.brand),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '•••• ${card.last4}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontFamily: 'monospace',
+                        fontSize: 15,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.payment_expires_label(card.expiry),
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isSelected ? barzGold : Colors.transparent,
+                  border: Border.all(
+                    color: isSelected ? barzGold : Colors.white38,
+                    width: 2,
+                  ),
+                ),
+                child: isSelected
+                    ? const Icon(Icons.check, size: 16, color: barzDark)
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddCardRow extends StatelessWidget {
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _AddCardRow({required this.isDark, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? barzDarkLight : surfaceMuted,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isDark ? const Color(0xFF444444) : const Color(0xFFDDDDDD),
+              width: 2,
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 110,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: cards.length + 1,
-            itemBuilder: (context, index) {
-              if (index < cards.length) {
-                final card = cards[index];
-                final isSelected = card.id == selectedCardId;
-
-                return Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: GestureDetector(
-                    onTap: () => onSelectCard(card.id),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 170,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF2B2B2B), Color(0xFF141414)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                        border: isSelected
-                            ? Border.all(color: barzGold, width: 2)
-                            : Border.all(color: Colors.transparent, width: 2),
-                        boxShadow: isSelected
-                            ? [
-                                BoxShadow(
-                                  color: barzGold.withValues(alpha: 0.3),
-                                  blurRadius: 10,
-                                ),
-                              ]
-                            : [],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _getBrandColor(card.brand),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  _getBrandText(card.brand),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              if (isSelected)
-                                Container(
-                                  width: 18,
-                                  height: 18,
-                                  decoration: const BoxDecoration(
-                                    color: barzGold,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.check,
-                                    color: barzDark,
-                                    size: 12,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '•••• ${card.last4}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontFamily: 'monospace',
-                                  fontSize: 14,
-                                  letterSpacing: 2,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Expires ${card.expiry}',
-                                style: const TextStyle(
-                                  color: Colors.white60,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.add, color: textSecondary, size: 20),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  l10n.payment_add_card,
+                  style: const TextStyle(
+                    color: textSecondary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
-                );
-              } else {
-                return GestureDetector(
-                  onTap: onAddCard,
-                  child: Container(
-                    width: 170,
-                    decoration: BoxDecoration(
-                      color: isDark ? barzDarkLight : surfaceMuted,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isDark
-                            ? const Color(0xFF444444)
-                            : const Color(0xFFDDDDDD),
-                        width: 2,
-                        style: BorderStyle
-                            .solid, // Using solid visually simulating dashed if needed, but solid is cleaner in Flutter unless dashed package is used.
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: isDark ? textSecondary : textSecondary,
-                              width: 2,
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.add,
-                            color: isDark ? textSecondary : textSecondary,
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Add new card',
-                          style: TextStyle(
-                            color: isDark ? textSecondary : textSecondary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-            },
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

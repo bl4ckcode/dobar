@@ -9,6 +9,7 @@ import 'package:barz/core/session/shell_session.dart';
 import 'package:barz/core/utils/injections.dart';
 import 'package:barz/features/location/presentation/bloc/location_cubit.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
+import 'package:barz/features/cart/presentation/bloc/cart_event.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
 import '../screens/home_connected.dart';
 import '../screens/find_connected.dart';
@@ -50,6 +51,8 @@ class _WireframeShellState extends State<WireframeShell> {
   @override
   void initState() {
     super.initState();
+    final cart = getItInjector<CartBloc>();
+    if (cart.state is CartInitial) cart.add(const LoadCart());
     // Browsing never prompts: only pick up a position when permission was
     // already granted. Check-in/ordering explain and request it on demand.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,9 +185,11 @@ class _WireframeShellState extends State<WireframeShell> {
                 SizedBox(width: _NavBarMetrics.notchWidth),
                 BlocBuilder<CartBloc, CartState>(
                   builder: (context, state) {
-                    final itemCount = (state is CartLoaded)
-                        ? state.cart.items.length
-                        : 0;
+                    final itemCount = switch (state) {
+                      CartLoaded(:final cart) => cart.items.length,
+                      CheckoutSuccess(:final result) => result.items.length,
+                      _ => 0,
+                    };
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [

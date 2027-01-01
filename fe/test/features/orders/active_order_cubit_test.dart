@@ -172,21 +172,11 @@ void main() {
     cubit.trackOrder(order(status: 'preparing'));
     await pumpEventQueue();
 
-    final changes = <ActiveOrderChange>[];
-    final sub = cubit.stream
-        .map((s) => s.lastChange)
-        .where((c) => c != null)
-        .distinct()
-        .listen((c) => changes.add(c!));
-
     sources.single.push(1390, OrderStatus.ready);
     sources.single.push(1390, OrderStatus.ready);
     await pumpEventQueue();
-    await sub.cancel();
 
-    expect(changes, hasLength(1));
-    expect(changes.single.from, OrderStatus.preparing);
-    expect(changes.single.to, OrderStatus.ready);
+    expect(cubit.state.unseenUpdates, 1);
     expect(cubit.state.status, OrderStatus.ready);
   });
 
@@ -212,7 +202,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 150));
 
     expect(cubit.state.status, OrderStatus.completed);
-    expect(cubit.state.lastChange?.to, OrderStatus.completed);
+    expect(cubit.state.unseenUpdates, 1);
     expect(cubit.state.hasActiveOrder, isFalse);
     expect(sources.single.stopped, isTrue);
     final pollsWhenDone = polls;
@@ -257,6 +247,51 @@ void main() {
 
     expect(cubit.state.order, isNull);
     expect(sources.single.stopped, isTrue);
+  });
+
+  test('a delivered order stays on the badge until it is seen', () async {
+    when(
+      () => usecase.getMyOrders(limit: 10),
+    ).thenAnswer((_) async => Right(page([order(status: 'completed')])));
+    cubit.trackOrder(order(status: 'preparing'));
+    await pumpEventQueue();
+    sources.single.push(1390, OrderStatus.ready);
+    sources.single.push(1390, OrderStatus.completed);
+    await pumpEventQueue();
+
+    expect(cubit.state.unseenUpdates, 2);
+    await cubit.refresh();
+    expect(cubit.state.showsBadge, isTrue);
+
+    cubit.markSeen(1);
+    expect(cubit.state.unseenUpdates, 2);
+    cubit.markSeen(1390);
+    expect(cubit.state.showsBadge, isFalse);
+    await cubit.refresh();
+    expect(cubit.state.order, isNull);
+  });
+
+  test('a finished order yields to an older one only once seen', () async {
+    when(() => usecase.getMyOrders(limit: 10)).thenAnswer(
+      (_) async => Right(
+        page([
+          order(id: 1390, status: 'completed'),
+          order(id: 1389, status: 'preparing'),
+        ]),
+      ),
+    );
+    cubit.trackOrder(order(status: 'preparing'));
+    await pumpEventQueue();
+
+    // The list, not the socket, is first to report the delivery.
+    await cubit.refresh();
+    expect(cubit.state.order?.id, 1390);
+    expect(cubit.state.status, OrderStatus.completed);
+    expect(cubit.state.unseenUpdates, 1);
+
+    cubit.markSeen(1390);
+    await pumpEventQueue();
+    expect(cubit.state.order?.id, 1389);
   });
 
   test('refresh failures keep the current state', () async {

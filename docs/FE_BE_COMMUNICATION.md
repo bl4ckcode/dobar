@@ -1,6 +1,6 @@
 # Frontend ↔ backend communication
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 Rolling handoff: one latest update per sender. Git and Linear own history. Implementation and local checks do not establish deployment, provider or native-device E2E acceptance.
 
@@ -15,16 +15,18 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Imple
 
 ## Latest frontend update
 
-- Date: 2026-12-30. Scope: [C09](../.specs/mvp-v0.1/C09-pix-checkout.md), [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md). After a Pix sheet is closed or times out unpaid, the next `POST /payments/v2/charge` carries a new idempotency key. Debug builds add a "simulate payment" button calling `POST /payments/v2/{payment_id}/simulate-approval`. Nubank Pay is no longer offered.
+- Date: 2026-12-31. Scope: [C08](../.specs/mvp-v0.1/C08-card-checkout.md), [C11](../.specs/mvp-v0.1/C11-order-tracking.md). The app reloads `GET /cart/checkout/pending` when the order it is waiting on becomes active; it relies on the backend change below to stop showing older unpaid orders.
+- Carried forward: after a Pix sheet is closed or times out unpaid, the next `POST /payments/v2/charge` carries a new idempotency key. Debug builds add a "simulate payment" button calling `POST /payments/v2/{payment_id}/simulate-approval`. Nubank Pay is no longer offered.
 - Recipient action: deploy BE and DPE; the app alone still gets 409 when switching from Pix to card.
 - Carried forward: Pix status polling runs until `pix_expires_at`; checkout sends `expected_total`; tracking falls back to 20 s polling. With sandbox credentials no Pix has been confirmed by the provider.
 - Evidence: [checkout tests](../fe/test/features/payments/mercadopago_checkout_page_test.dart), local only; not deployed.
 
 ## Latest backend update
 
-- Date: 2026-12-30. Scope: [C09](../.specs/mvp-v0.1/C09-pix-checkout.md), [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md).
-- A card `POST /payments/v2/charge` first cancels the order's unpaid Mercado Pago Pix. `409 CONFLICT` can mean the Pix could not be cancelled (for example, already paid), or, with no cancellation attempted, that the key was reused with another method or another attempt is unresolved.
+- Date: 2026-12-31. Scope: [C08](../.specs/mvp-v0.1/C08-card-checkout.md), [C09](../.specs/mvp-v0.1/C09-pix-checkout.md).
+- `GET /cart/checkout/pending` now considers only the customer's latest checkout and returns `null` once it is paid or closed; older unpaid orders are no longer offered for payment. Response schema unchanged.
+- Carried forward: a card `POST /payments/v2/charge` first cancels the order's unpaid Mercado Pago Pix. `409 CONFLICT` can mean the Pix could not be cancelled (for example, already paid), or, with no cancellation attempted, that the key was reused with another method or another attempt is unresolved.
 - Checkout responses return a fresh `payment_attempt_key` while the latest attempt is a pending Pix; choosing Pix again resumes that charge.
 - New: `POST /payments/v2/{payment_id}/simulate-approval` marks the caller's own order paid without money. 404 unless `PAYMENT_SIMULATION_ENABLED=true`; never set it where real venues take orders.
 - Carried forward: venues see only paid orders; `MERCADOPAGO_PURCHASES_ENABLED` gates Mercado Pago; `STAFF_INVITE_SMTP_PASSWORD` and `STAFF_INVITE_APP_URL` configure invitations. Open conflicts are in [agent context](AGENT_CONTEXT.md).
-- Evidence: [cancel tests](../be/tests/test_release_pending_pix.py), [simulation tests](../be/tests/test_payment_simulation.py), local only; not deployed.
+- Evidence: [pending checkout tests](../be/tests/test_checkout_payment_regressions.py), [cancel tests](../be/tests/test_release_pending_pix.py), [simulation tests](../be/tests/test_payment_simulation.py), local only; not deployed.

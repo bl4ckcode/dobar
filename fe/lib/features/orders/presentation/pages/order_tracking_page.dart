@@ -71,6 +71,13 @@ class _OrderTrackingPageState extends State<OrderTrackingPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Runs again when a route covering this page is removed.
+    _markSeenIfVisible();
+  }
+
+  @override
   void dispose() {
     _elapsedTimer?.cancel();
     _elapsed.dispose();
@@ -83,9 +90,10 @@ class _OrderTrackingPageState extends State<OrderTrackingPage> {
     final status = OrderStatus.fromString(order.status);
     _applyStatus(status);
     if (status.isActive) {
-      // Make this the app-wide live order (WebSocket + shortcut + notices).
+      // Make this the app-wide live order (WebSocket + shortcut).
       _activeOrders.trackOrder(order);
     }
+    _markSeenIfVisible();
     _updateElapsed();
     setState(() {}); // items, payment and totals may have changed
   }
@@ -93,10 +101,17 @@ class _OrderTrackingPageState extends State<OrderTrackingPage> {
   void _onLiveStatus(ActiveOrderState state) {
     final status = state.status;
     if (state.order?.id != widget.orderId || status == null) return;
+    _markSeenIfVisible();
     if (status == _currentStatus) return;
     _applyStatus(status);
     // Refresh items, payment and history for the new status.
     context.read<OrderBloc>().add(LoadOrderTimeline(orderId: widget.orderId));
+  }
+
+  /// Acknowledges updates only once the customer can actually see the order.
+  void _markSeenIfVisible() {
+    final visible = ModalRoute.of(context)?.isCurrent ?? true;
+    if (visible && _order != null) _activeOrders.markSeen(widget.orderId);
   }
 
   void _applyStatus(OrderStatus status) {

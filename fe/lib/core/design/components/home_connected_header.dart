@@ -5,8 +5,8 @@ import 'package:barz/l10n/app_localizations.dart';
 import '../design_system.dart';
 
 /// Home toolbar: greeting / promo count / nearby check-in prompt, the
-/// notifications button (always visible; badge only above zero, capped at
-/// `99+`) and the persisted light/dark toggle. Lives in normal layout flow so
+/// persisted light/dark toggle and the notifications button (always visible;
+/// badge only above zero, capped at `99+`). Lives in normal layout flow so
 /// permission messages and large text never overlap content.
 class HomeConnectedHeader extends StatelessWidget {
   final HomeToolbarContent content;
@@ -15,7 +15,6 @@ class HomeConnectedHeader extends StatelessWidget {
   final VoidCallback? onNotificationTap;
   final bool isDark;
   final VoidCallback? onToggleTheme;
-  final Widget? trailing;
 
   const HomeConnectedHeader({
     super.key,
@@ -25,7 +24,6 @@ class HomeConnectedHeader extends StatelessWidget {
     this.onNotificationTap,
     this.isDark = false,
     this.onToggleTheme,
-    this.trailing,
   });
 
   @override
@@ -40,6 +38,19 @@ class HomeConnectedHeader extends StatelessWidget {
         children: [
           Expanded(child: _buildLeading(context, colors, l10n)),
           const SizedBox(width: 10),
+          _RoundButton(
+            semanticLabel: isDark
+                ? l10n.home_theme_to_light
+                : l10n.home_theme_to_dark,
+            onTap: onToggleTheme,
+            colors: colors,
+            child: Icon(
+              isDark ? LucideIcons.sun : LucideIcons.moon,
+              color: colors.labelPrimary,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 8),
           _RoundButton(
             semanticLabel: badge == null
                 ? l10n.home_notifications_none
@@ -80,20 +91,6 @@ class HomeConnectedHeader extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          _RoundButton(
-            semanticLabel: isDark
-                ? l10n.home_theme_to_light
-                : l10n.home_theme_to_dark,
-            onTap: onToggleTheme,
-            colors: colors,
-            child: Icon(
-              isDark ? LucideIcons.sun : LucideIcons.moon,
-              color: colors.labelPrimary,
-              size: 20,
-            ),
-          ),
-          ?trailing,
         ],
       ),
     );

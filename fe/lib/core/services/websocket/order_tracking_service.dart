@@ -47,23 +47,6 @@ enum OrderStatus {
     }
   }
 
-  String get emoji {
-    switch (this) {
-      case OrderStatus.pending:
-        return '⏳';
-      case OrderStatus.confirmed:
-        return '✅';
-      case OrderStatus.preparing:
-        return '👨‍🍳';
-      case OrderStatus.ready:
-        return '🎉';
-      case OrderStatus.completed:
-        return '✔️';
-      case OrderStatus.cancelled:
-        return '❌';
-    }
-  }
-
   /// The order is still moving through the bar's pipeline.
   bool get isActive =>
       this == OrderStatus.pending ||
