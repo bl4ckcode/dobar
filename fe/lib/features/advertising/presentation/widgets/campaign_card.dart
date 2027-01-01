@@ -235,7 +235,9 @@ class _CampaignCardState extends State<CampaignCard>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Orçamento: ${_formatBrl(budgetTotal)}',
+                      c.includedInPro
+                          ? AppLocalizations.of(context)!.plans_included_in_pro
+                          : 'Orçamento: ${_formatBrl(budgetTotal)}',
                       style: const TextStyle(
                         fontSize: 12,
                         color: Colors.white70,

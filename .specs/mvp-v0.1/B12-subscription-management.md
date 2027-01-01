@@ -18,43 +18,32 @@ checks: ["foundation", "product-e2e", "provider-sandbox"]
 
 ## Intended behavior
 
-Deliver the business subscription management journey for the Belo Horizonte MVP. Business validation includes responsive browsers. Acceptance criteria below define the required observable outcome.
+Managers see the selected venue’s independent Pro and advertising terms and can buy again after expiry. Manual renewal carries no recurring debit. Card installments finance a single purchase.
 
 ## Current implementation evidence and gaps
 
-Plans/lifecycle code exists but inspection of payment routes finds no customer-portal capability; existing documents assert completed trial and upgrade flows without browser portal evidence.
-
-Add authorized short-lived portal sessions linked to existing Stripe customer and configured product policies; reconcile cancellation, payment failures and upgrades through verified events.
-
-Observed source references (inspection only; no runtime or E2E validation):
-
-- [fe/lib/features/advertising/presentation/pages/subscription_plans_page.dart](../../fe/lib/features/advertising/presentation/pages/subscription_plans_page.dart)
-- [be/app/advertising/routes.py](../../be/app/advertising/routes.py)
-- [be/app/advertising/services/subscription_service.py](../../be/app/advertising/services/subscription_service.py)
-- [dpe/dobar_payment/gateways/stripe.py](../../dpe/dobar_payment/gateways/stripe.py)
+The [plans page](../../fe/lib/features/advertising/presentation/pages/subscription_plans_page.dart) shows both terms, restores the paying venue after return or login and refreshes its status. The [sheet](../../fe/lib/features/advertising/presentation/widgets/plans/pro_plan_view.dart) shows allowance usage. Provider and browser verification remain open.
 
 ## Contracts and compatibility
 
-Authenticated Customer Portal session creation and current subscription readback; backend owns venue/customer binding and return URLs. See [Stripe Customer Portal](https://docs.stripe.com/customer-management).
-
-Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE contract](../../docs/BE_DPE_COMMUNICATION.md) for durable interfaces; update canonical contracts in the implementing change. Preserve deployed callers and existing data.
+Use [FE/BE](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE](../../docs/BE_DPE_COMMUNICATION.md). Re-read backend state on return or venue change. Retain legacy paid records for separate migration review.
 
 ## Acceptance criteria
 
-- **B12-AC01** — Authorized subscription manager opens Stripe Customer Portal for the selected venue Stripe customer through a freshly created short-lived session.
-- **B12-AC02** — Portal supports configured payment-method/invoice and plan/cancel management; unauthorized/cross-venue requests and client-provided customer IDs are rejected.
-- **B12-AC03** — Returning to app refreshes backend subscription state; cancellation/upgrade/payment failure and recovery follow verified Stripe events rather than browser redirects.
-- **B12-AC04** — No existing subscription/customer, unavailable Stripe and expired sessions provide actionable Portuguese outcomes without exposing secret portal URLs in logs.
+- **B12-AC01** — Owner/admin can view Pro and campaign status and validity separately for the selected venue.
+- **B12-AC02** — Deny other venues and unauthorized users. Permit manual repurchase after expiry. Pro expiry preserves an already paid campaign term.
+- **B12-AC03** — Refresh on return. Verified approval, rejection, dispute, refund and chargeback update the matching purchase idempotently. Restore Regular on expiry and refresh annual campaign credits monthly.
+- **B12-AC04** — Show Portuguese empty, pending, expired, unavailable and retry outcomes without leaking checkout URLs.
 
 ## Validation scenarios and evidence
 
-- Open portal for two venues, test cross-venue denial, update payment method, cancel/upgrade per configured policy, expire session and replay billing webhooks.
+Test two venues, switching during checkout, month-end and leap-year boundaries, refund replay and cancellation without payment.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
 - Use provider test mode only for sandbox verification; record provider IDs and redacted evidence. Missing provider access is blocked, not a passing mock.
 
 ## Delivery and verification
 
-Delivery: ready for planning/implementation, subject to listed dependencies. Verification: unverified. Source inspection is the only evidence so far; no product E2E/provider/device checks have run. A passing foundation check validates artifact structure only. Independent verifier must assess every criterion before changing verification status.
+Delivery: ready for planning/implementation, subject to listed dependencies. Verification: unverified. Local checks do not establish provider or browser acceptance. A passing foundation check validates artifact structure only. Independent verifier must assess every criterion before changing verification status.
 
 ## Source requirements
 

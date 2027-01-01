@@ -34,7 +34,7 @@ def _make_campaign(**overrides) -> dict:
         "campaign_type": "featured", "status": "active",
         "budget_type": "fixed",
         "budget_amount": Decimal("100.00"), "budget_spent": Decimal("50.00"),
-        "budget_spent_per_placement": {},
+        "budget_spent_per_placement": {}, "included_in_pro": False,
         "start_time": now - timedelta(hours=2),
         "end_time": None, "paused_at": None, "campaign_goal": None,
         "targeting": {"radius_km": 10, "days": ["mon"], "hours_start": 0, "hours_end": 24},
@@ -129,7 +129,7 @@ class TestProRatedPauseResume:
         with patch("app.advertising.services.campaign_service.database") as mock_db:
             mock_db.fetch_one = AsyncMock(return_value={
                 "id": 1, "bar_id": 16, "status": "paused",
-                "budget_amount": "100.00", "budget_spent": "100.00"
+                "budget_amount": "100.00", "budget_spent": "100.00", "included_in_pro": False
             })
             
             with pytest.raises(Exception, match="budget is exhausted"):

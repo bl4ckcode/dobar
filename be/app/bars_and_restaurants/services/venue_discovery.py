@@ -94,14 +94,14 @@ def promotion_is_live(row: Dict[str, Any], now_utc: datetime, tz_name: Optional[
 def campaign_is_live(row: Dict[str, Any], now_utc: datetime, tz_name: Optional[str]) -> bool:
     status = row.get("status")
     status = getattr(status, "value", status)
-    if status != CampaignStatus.ACTIVE.value:
+    if status not in (CampaignStatus.ACTIVE.value, CampaignStatus.SCHEDULED.value):
         return False
     start, end = _utc_aware(row.get("start_time")), _utc_aware(row.get("end_time"))
     if start and start > now_utc:
         return False
     if end and end <= now_utc:
         return False
-    if (row.get("budget_spent") or 0) >= (row.get("budget_amount") or 0):
+    if not row.get("included_in_pro") and (row.get("budget_spent") or 0) >= (row.get("budget_amount") or 0):
         return False
     targeting = row.get("targeting") if isinstance(row.get("targeting"), dict) else {}
     local = _local_now(now_utc, tz_name)
@@ -205,7 +205,7 @@ async def load_promo_snapshot(
 
     camp_rows = await db.fetch_all(
         select(AdvertisingCampaign.__table__).where(
-            and_(AdvertisingCampaign.bar_id.in_(ids), AdvertisingCampaign.status == CampaignStatus.ACTIVE)
+            and_(AdvertisingCampaign.bar_id.in_(ids), AdvertisingCampaign.status.in_((CampaignStatus.ACTIVE, CampaignStatus.SCHEDULED)))
         )
     )
     for r in camp_rows:

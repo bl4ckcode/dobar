@@ -1,6 +1,6 @@
 ---
 id: "B11"
-title: "Master and VIP subscription purchase"
+title: "Pro, Master and VIP subscription purchase"
 owner: "payments"
 areas: ["fe", "be", "dpe"]
 priority: "P0"
@@ -14,49 +14,53 @@ verification_status: "unverified"
 checks: ["foundation", "product-e2e", "provider-sandbox"]
 ---
 
-# B11: Master and VIP subscription purchase
+# B11: Pro, Master and VIP subscription purchase
 
 ## Intended behavior
 
-Deliver the master and vip subscription purchase journey for the Belo Horizonte MVP. Business validation includes responsive browsers. Acceptance criteria below define the required observable outcome.
+An owner or admin compares plans in Portuguese and pays Dobar Marketplace for a prepaid venue term. Pro is independent of consumer benefits and campaign tiers. Regular retains its existing limits.
+
+Each Pro month, counted from the purchase date, includes 10 AI menu scans (2 per calendar month without Pro), 2 campaigns on Home or the map (one placement each) and 1 highlight on the map and in a drink category. Included campaigns and highlights cost nothing, reach up to 35 km and run up to 7 days. Publishing uses the allowance; cancelling does not return it. Failed scans are not counted. The Pro price applies when Pro covers the purchased term: any active Pro for a monthly plan, at least 11 remaining months for an annual plan. The scan limits are a product default, not derived from measured menu-change frequency.
+
+| Plan | Monthly | Monthly with Pro | Annual | Annual with Pro |
+| --- | ---: | ---: | ---: | ---: |
+| Regular | R$ 0 | R$ 0 | R$ 0 | R$ 0 |
+| Dobar Pro | R$ 49 | — | R$ 588 | — |
+| Master | R$ 249 | R$ 199 | R$ 2.988 | R$ 2.388 |
+| VIP | R$ 749 | R$ 599 | R$ 8.988 | R$ 7.188 |
 
 ## Current implementation evidence and gaps
 
-FE has plans and trial UI; BE has trial/setup, capture, upgrade charge and a generic hosted-checkout route. Subscription service currently routes payment-method dictionaries through DPE, which is not proof of a browser subscription Checkout journey.
-
-Create authorized Stripe subscription Checkout for Master/VIP and reconcile current trial/capture semantics. Generic hosted checkout and legacy successful-looking records must not establish paid entitlements.
-
-Observed source references (inspection only; no runtime or E2E validation):
-
-- [fe/lib/features/advertising/presentation/pages/subscription_plans_page.dart](../../fe/lib/features/advertising/presentation/pages/subscription_plans_page.dart)
-- [fe/lib/features/advertising/presentation/bloc/subscription_trial_cubit.dart](../../fe/lib/features/advertising/presentation/bloc/subscription_trial_cubit.dart)
-- [be/app/advertising/services/subscription_service.py](../../be/app/advertising/services/subscription_service.py)
-- [be/app/payment/routes.py](../../be/app/payment/routes.py)
-- [dpe/dobar_payment/gateways/stripe.py](../../dpe/dobar_payment/gateways/stripe.py)
+[BusinessPlansSheet](../../fe/lib/features/advertising/presentation/widgets/plans/business_plans_sheet.dart) translates the [approved export](../../fe/.docs/lovable_stitch_prompts.md) and replaces the trial and legacy plan sheets. [Allowances](../../be/app/advertising/services/plan_allowances.py) are enforced by the backend. Highlights appear on customer [Home](../../fe/lib/features/advertising/presentation/widgets/home_highlights.dart) and as gold map pins. Customer search, banner, promotion boost and push campaigns still have no live surface, and campaign budgets and credits are not charged. Sandbox, settlement and browser checks are open. Keep purchase disabled until they pass.
 
 ## Contracts and compatibility
 
-Backend-owned plan/Stripe Price mapping and allowlisted return URLs; authenticated subscription checkout capability returns Stripe hosted URL/session reference. Keep customer purchases on PagarMe; Stripe owns business subscription billing. See [Stripe Checkout](https://docs.stripe.com/payments/checkout/build-subscriptions).
+Use [FE/BE](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE](../../docs/BE_DPE_COMMUNICATION.md). Preserve venue order routing. Migrate data first, deploy DPE and BE with checkout off, connect Flutter and verify sandbox before enabling. Preserve existing paid records and prevent parallel legacy purchases.
 
-Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) and [BE/DPE contract](../../docs/BE_DPE_COMMUNICATION.md) for durable interfaces; update canonical contracts in the implementing change. Preserve deployed callers and existing data.
+### Release sequence
+
+1. Backend applies the additive migration and checks BR venues, regional credit settings and outstanding legacy billing. Payments configures isolated test credentials and callback targets. Run BE plan and advertising tests and DPE Mercado Pago route and gateway tests.
+2. Frontend runs Flutter analysis and widget tests, then checks narrow and wide screens in both themes against the recorded export revision.
+3. In staging enable prepaid plans and verify a test seller order and a platform purchase side by side. Confirm separate collectors, BRL amounts, return venue, signed notification, entitlement readback, retry and refund. Repeat with monthly Pro and annual Master. Pro must be active at quote time. An annual discount survives subsequent Pro expiry.
+4. Resolve legacy transactions and duplicate payment reviews before production cutover via CI/CD. Keep webhook processing available if new sales are paused. Retain purchase data and reconcile outstanding payments before reverting routes.
 
 ## Acceptance criteria
 
-- **B11-AC01** — Authorized owner/admin selects an available Master or VIP plan and opens Stripe-hosted subscription Checkout with correct backend-configured BRL price and venue customer.
-- **B11-AC02** — Client cannot supply arbitrary amount/Price/customer or switch another venue subscription; create/retry uses stable idempotency semantics.
-- **B11-AC03** — Success/cancel return routes restore venue context and show pending/canceled/confirmed state; redirect query parameters never grant entitlements.
-- **B11-AC04** — Verified Stripe events establish and update subscription/entitlements exactly once, including delayed/failed payment and trial transitions.
-- **B11-AC05** — Legacy trial/setup/capture entry points remain compatible or have documented safe migration behavior; sandbox evidence includes Checkout payment and entitlement readback.
+- **B11-AC01** — Owners/admins open Pro from the dashboard card, profile or reusable badge and campaign plans from the campaigns page. Compare all plans inside the same sheet. Active members see usage and highlight controls instead of a purchase. Show BRL total, cycle, crossed list price and active Pro price, one-time payment and up to 12 installments subject to eligibility.
+- **B11-AC02** — Reject arbitrary amounts, stale Pro pricing, cross-venue access and overlapping terms. Retry the same pending selection safely.
+- **B11-AC03** — Return to the correct venue, refresh status, support cancellation and retry. Ignore URL claims of success.
+- **B11-AC04** — Only a verified matching BRL payment to Dobar grants access once. Pro plus Regular unlocks the monthly allowances and pricing. Other paid placements stay locked. The backend enforces limits, reach and duration. Reject duplicate grants and delayed failures.
+- **B11-AC05** — Sandbox evidence must show payment and entitlement readback, preserved customer order routing and safe handling of legacy trial/setup/capture callers.
 
 ## Validation scenarios and evidence
 
-- Sandbox Master/VIP purchase, cancel Checkout, retry after timeout, tamper plan/venue, fail payment and replay/delay Stripe events; verify portal entry only when customer association exists.
+Exercise monthly and annual checkout, Pro expiry during selection, Pix and card outcomes, account mismatch, timeout, duplicate and delayed events. Compare narrow and wide browsers in both themes.
 - Run configured foundation checks and affected-area contract/unit checks before product E2E. Record exact commit, command, environment, fixture/account roles, result and artifact references for each criterion.
 - Use provider test mode only for sandbox verification; record provider IDs and redacted evidence. Missing provider access is blocked, not a passing mock.
 
 ## Delivery and verification
 
-Delivery: ready for planning/implementation, subject to listed dependencies. Verification: unverified. Source inspection is the only evidence so far; no product E2E/provider/device checks have run. A passing foundation check validates artifact structure only. Independent verifier must assess every criterion before changing verification status.
+Delivery: ready for planning/implementation, subject to listed dependencies. Verification: unverified. Local checks do not establish provider or browser acceptance. A passing foundation check validates artifact structure only. Independent verifier must assess every criterion before changing verification status.
 
 ## Source requirements
 

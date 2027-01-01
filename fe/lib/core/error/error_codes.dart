@@ -73,6 +73,8 @@ enum ErrorCode {
     'Offer has already been redeemed',
   ),
 
+  planLimitReached('PLAN_LIMIT_REACHED', 'Plan limit reached'),
+
   rateLimited('RATE_LIMITED', 'Too many requests, please try again later'),
   maintenanceMode('MAINTENANCE_MODE', 'Service is under maintenance');
 

@@ -10,6 +10,7 @@ import json
 import logging
 
 from app.database import database
+from .business_plans import refresh_subscription
 from app.errors import APIError
 from app.advertising.models import (
     AdvertisingSubscription, RegionPricing,
@@ -92,7 +93,7 @@ class SubscriptionService:
             AdvertisingSubscription.bar_id == bar_id
         )
         result = await database.fetch_one(query)
-        return normalize_subscription_row(result)
+        return normalize_subscription_row(await refresh_subscription(result, datetime.now(timezone.utc)))
     
     @staticmethod
     async def get_subscription_by_id(subscription_id: int) -> Optional[Dict[str, Any]]:
@@ -101,7 +102,7 @@ class SubscriptionService:
             AdvertisingSubscription.id == subscription_id
         )
         result = await database.fetch_one(query)
-        return normalize_subscription_row(result)
+        return normalize_subscription_row(await refresh_subscription(result, datetime.now(timezone.utc)))
     
     @staticmethod
     async def create_default_subscription(bar_id: int, region_code: str = DEFAULT_REGION_CODE) -> Dict[str, Any]:

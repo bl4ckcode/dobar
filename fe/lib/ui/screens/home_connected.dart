@@ -1,3 +1,4 @@
+import 'package:barz/features/advertising/presentation/widgets/home_highlights.dart';
 import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_banner.dart';
 import 'package:flutter/material.dart';
@@ -242,6 +243,9 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
 
   Widget _buildScrollBody(BuildContext context, DobarColors colors) {
     final l10n = AppLocalizations.of(context)!;
+    final location =
+        _lastLoadedLocation ??
+        context.read<LocationCubit>().state.currentLocation;
     return RefreshIndicator(
       onRefresh: _refresh,
       color: colors.buttonPrimary,
@@ -252,6 +256,11 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
         padding: const EdgeInsets.only(bottom: BarzSpacing.lg),
         children: [
           const SizedBox(height: BarzSpacing.sm),
+          if (location != null)
+            HomeHighlights(
+              latitude: location.latitude,
+              longitude: location.longitude,
+            ),
           _buildSectionTitleWithSubtitle(
             l10n.meet_our_partners,
             l10n.here_are_the_closest_partners,

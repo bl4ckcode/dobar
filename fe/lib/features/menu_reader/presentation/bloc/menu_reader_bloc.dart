@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:barz/features/menu_reader/domain/models/menu_extraction.dart';
 import 'package:barz/features/menu_reader/domain/repositories/menu_reader_repository.dart';
+import 'package:barz/core/network/error/failures.dart';
 import 'menu_reader_event.dart';
 import 'menu_reader_state.dart';
 
@@ -35,6 +36,8 @@ class MenuReaderBloc extends Bloc<MenuReaderEvent, MenuReaderState> {
         state.copyWith(
           status: MenuReaderStatus.error,
           errorMessage: failure.errorMessage,
+          scanLimitReached:
+              failure is ServerFailure && failure.statusCode == 409,
         ),
       ),
       (extraction) => emit(
@@ -65,6 +68,8 @@ class MenuReaderBloc extends Bloc<MenuReaderEvent, MenuReaderState> {
         state.copyWith(
           status: MenuReaderStatus.error,
           errorMessage: failure.errorMessage,
+          scanLimitReached:
+              failure is ServerFailure && failure.statusCode == 409,
         ),
       ),
       (extraction) => emit(

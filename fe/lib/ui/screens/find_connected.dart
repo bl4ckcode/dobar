@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:barz/features/advertising/domain/repositories/advertising_repository.dart';
+import 'package:barz/features/advertising/presentation/widgets/ad_tracking_service.dart';
 import 'package:barz/core/design/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:barz/core/session/shell_session.dart';
@@ -93,6 +95,8 @@ class FindConnectedViewState extends State<FindConnectedView>
 
   final Set<Polyline> _polylines = {};
   final Map<String, BitmapDescriptor> _customMarkers = {};
+  Map<int, int> _highlights = {};
+  late final _tracking = AdTrackingService();
   BarModel? _selectedDestinationBar;
   String? _routeDistance;
   String? _routeDuration;
@@ -186,6 +190,7 @@ class FindConnectedViewState extends State<FindConnectedView>
     if (barState is BarsLoaded) {
       _filterBars(_searchController.text, barState.bars);
       _loadMarkers(barState.bars);
+      _loadHighlights(barState.bars);
     }
   }
 
@@ -282,16 +287,45 @@ class FindConnectedViewState extends State<FindConnectedView>
     }
   }
 
+  Future<void> _loadHighlights(List<BarModel> bars) async {
+    final location = context.read<LocationCubit>().state.currentLocation;
+    if (location == null) return;
+    try {
+      final ads = await getItInjector<AdvertisingRepository>().getMapAds(
+        latitude: location.latitude,
+        longitude: location.longitude,
+        limit: 10,
+      );
+      if (!mounted) return;
+      final highlights = {for (final ad in ads) ad.barId: ad.campaignId};
+      for (final id in {..._highlights.keys, ...highlights.keys}) {
+        if (_highlights.containsKey(id) != highlights.containsKey(id)) {
+          _customMarkers.remove('$id');
+        }
+      }
+      _highlights = highlights;
+      for (final campaignId in highlights.values) {
+        _tracking.trackImpression(campaignId, AdPlacement.map);
+      }
+      await _loadMarkers(bars);
+    } catch (e) {
+      debugPrint('[FindView] Highlights unavailable: $e');
+    }
+  }
+
   Future<void> _loadMarkers(List<BarModel> bars) async {
     for (final bar in bars) {
       if (!_customMarkers.containsKey(bar.id.toString())) {
         try {
+          final highlighted = _highlights.containsKey(bar.id);
           final marker = await MarkerGenerator.createCustomMarkerBitmap(
             bar.imageUrl,
             fallbackAssetPath: 'assets/images/cup_placeholder.jpg',
-            borderColor: context.dobarColors.surfaceElevated,
+            borderColor: highlighted
+                ? barzGold
+                : context.dobarColors.surfaceElevated,
           );
-          if (mounted) {
+          if (mounted && highlighted == _highlights.containsKey(bar.id)) {
             setState(() {
               _customMarkers[bar.id.toString()] = marker;
             });
@@ -890,6 +924,7 @@ class FindConnectedViewState extends State<FindConnectedView>
       listener: (context, state) {
         if (state is BarsLoaded) {
           _loadMarkers(state.bars);
+          _loadHighlights(state.bars);
           _filterBars(_searchController.text, state.bars);
         }
       },
@@ -915,7 +950,14 @@ class FindConnectedViewState extends State<FindConnectedView>
                   position: pos,
                   icon: customIcon ?? BitmapDescriptor.defaultMarker,
                   infoWindow: InfoWindow(title: bar.name),
-                  onTap: () => _showBarBottomSheet(bar),
+                  zIndexInt: _highlights.containsKey(bar.id) ? 1 : 0,
+                  onTap: () {
+                    final campaignId = _highlights[bar.id];
+                    if (campaignId != null) {
+                      _tracking.trackClick(campaignId, AdPlacement.map);
+                    }
+                    _showBarBottomSheet(bar);
+                  },
                 ),
               );
             } else {

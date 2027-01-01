@@ -35,7 +35,7 @@ The [manifest](manifest.json) is the machine entry point. [requirements.json](re
 | [B08](B08-staff-invitation-acceptance.md) | Staff invitation acceptance pilot | fe, be | P0 | B07, B01 | MVP-B08-01, MVP-B08-02, MVP-B08-03, LAUNCH-B08-01, LAUNCH-B08-02 → B08-AC01…AC06 |
 | [B09](B09-staff-permissions.md) | Staff permissions and management | fe, be | P0 | B01 | MVP-B09-01, MVP-B09-02 → B09-AC01…AC04 |
 | [B10](B10-business-settings.md) | Business settings, bank and account preferences | fe, be | P1 | B01, B09 | MVP-B10-01, MVP-B10-02, MVP-B10-03, MVP-B10-04 → B10-AC01…AC04 |
-| [B11](B11-subscription-purchase.md) | Master and VIP subscription purchase | fe, be, dpe | P0 | B01 | MVP-B11-01, LAUNCH-B11-01 → B11-AC01…AC05 |
+| [B11](B11-subscription-purchase.md) | Pro, Master and VIP subscription purchase | fe, be, dpe | P0 | B01 | MVP-B11-01, LAUNCH-B11-01 → B11-AC01…AC05 |
 | [B12](B12-subscription-management.md) | Business subscription management | fe, be, dpe | P0 | B11 | MVP-B12-01, LAUNCH-B12-01 → B12-AC01…AC04 |
 | [S01](S01-design-system.md) | Design-system alignment | fe | P1 | — | MVP-S01-01, MVP-S01-02, MVP-S01-03, MVP-S01-04, LAUNCH-S01-01, MVP-PRINCIPLE-05 → S01-AC01…AC04 |
 | [S02](S02-payment-reconciliation.md) | Payment confirmation, reconciliation and error visibility | fe, be, dpe | P0 | — | MVP-S02-01, MVP-S02-02, MVP-S02-03, MVP-S02-04, LAUNCH-S02-01, MVP-PRINCIPLE-01, MVP-PRINCIPLE-03, MVP-PRINCIPLE-04 → S02-AC01…AC05 |

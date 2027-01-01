@@ -100,6 +100,8 @@ class ErrorCode(str, Enum):
     PRO_SUBSCRIPTION_REQUIRED = "PRO_SUBSCRIPTION_REQUIRED"
     PRO_COUPON_QUOTA_EXCEEDED = "PRO_COUPON_QUOTA_EXCEEDED"
 
+    PLAN_LIMIT_REACHED = "PLAN_LIMIT_REACHED"
+
 
 # Default user-facing messages for each error code
 ERROR_MESSAGES: Dict[ErrorCode, str] = {
@@ -165,6 +167,7 @@ ERROR_MESSAGES: Dict[ErrorCode, str] = {
 
     ErrorCode.PRO_SUBSCRIPTION_REQUIRED: "Dobar Pro subscription required for cashback promotions",
     ErrorCode.PRO_COUPON_QUOTA_EXCEEDED: "Monthly Pro coupon allowance exhausted",
+    ErrorCode.PLAN_LIMIT_REACHED: "Plan allowance exhausted for this period",
 }
 
 
@@ -369,6 +372,10 @@ class APIError(Exception):
     @classmethod
     def pro_coupon_quota_exceeded(cls, message: Optional[str] = None):
         return cls(409, ErrorCode.PRO_COUPON_QUOTA_EXCEEDED, message)
+
+    @classmethod
+    def plan_limit_reached(cls, message: Optional[str] = None):
+        return cls(409, ErrorCode.PLAN_LIMIT_REACHED, message)
 
 
 # ============== Gateway Error Mapping ==============

@@ -17,6 +17,7 @@ class MenuReaderState extends Equatable {
   final List<ExtractedCategory> editableCategories;
   final String? errorMessage;
   final double? confidence;
+  final bool scanLimitReached;
 
   const MenuReaderState({
     this.status = MenuReaderStatus.initial,
@@ -24,6 +25,7 @@ class MenuReaderState extends Equatable {
     this.editableCategories = const [],
     this.errorMessage,
     this.confidence,
+    this.scanLimitReached = false,
   });
 
   int get selectedItemCount {
@@ -48,6 +50,7 @@ class MenuReaderState extends Equatable {
     List<ExtractedCategory>? editableCategories,
     String? errorMessage,
     double? confidence,
+    bool scanLimitReached = false,
   }) {
     return MenuReaderState(
       status: status ?? this.status,
@@ -55,6 +58,7 @@ class MenuReaderState extends Equatable {
       editableCategories: editableCategories ?? this.editableCategories,
       errorMessage: errorMessage,
       confidence: confidence ?? this.confidence,
+      scanLimitReached: scanLimitReached,
     );
   }
 
@@ -65,5 +69,6 @@ class MenuReaderState extends Equatable {
     editableCategories,
     errorMessage,
     confidence,
+    scanLimitReached,
   ];
 }

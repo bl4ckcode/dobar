@@ -43,6 +43,8 @@ from .pricing import (
 )
 from .services.subscription_service import SubscriptionService, build_default_subscription
 from .services.campaign_service import CampaignService
+from .services.business_plans import guard_legacy
+from .services import plan_allowances
 
 
 advertising_router = APIRouter(prefix="/advertising", tags=["Advertising"])
@@ -184,6 +186,7 @@ async def subscribe_to_plan(
     auth: BarAuthContext = Depends(require_bar_permission(Permission.ADS_MANAGE))
 ):
     """Subscribe to a plan or upgrade existing subscription."""
+    guard_legacy()
     bar_id = auth.bar_id
     customer_info = request.customer_info.model_dump() if request.customer_info else None
     
@@ -272,6 +275,7 @@ async def get_rate_card(
             "vip": CreditsBalance(**ensure_credits(pricing.get("vip_credits"))),
         },
         credits_available=CreditsBalance(**ensure_credits(subscription.get("credits"))),
+        pro_allowance=await _pro_allowance(bar_id),
         generated_at=datetime.now(timezone.utc),
     )
 
@@ -321,10 +325,17 @@ async def create_campaign(
             "determined, so tier gating cannot be applied."
         )
     allowed_types = _get_allowed_campaign_types(subscription["tier"])
+    included = None
     if effective_campaign_type not in allowed_types:
-        raise APIError.forbidden(
-            f"Campaign type '{effective_campaign_type}' requires a higher subscription tier."
-        )
+        included = await plan_allowances.include_campaign(bar_id, campaign, effective_campaign_type)
+        if not included:
+            raise APIError.forbidden(
+                f"Campaign type '{effective_campaign_type}' requires a higher subscription tier."
+            )
+    if included:
+        return _campaign_to_response(await CampaignService.create_campaign(
+            bar_id=bar_id, subscription_id=subscription["id"], data=included, included_in_pro=True
+        ))
 
     # Enforce the rate card's `allowed_budget_types` server-side (the FE-doc sentence was
     # aspirational before): the budget_type must be accepted for every placement the campaign buys.
@@ -589,6 +600,18 @@ def _subscription_to_response(subscription: Optional[dict], bar_id: Optional[int
     )
 
 
+async def _pro_allowance(bar_id: int) -> Optional[dict]:
+    remaining = await plan_allowances.remaining_campaigns(bar_id)
+    if remaining is None:
+        return None
+    return {
+        "remaining": remaining,
+        "campaign_types": plan_allowances.CAMPAIGN_TYPES,
+        "radius_km": plan_allowances.RADIUS_KM,
+        "run_days": plan_allowances.RUN.days,
+    }
+
+
 def _get_allowed_campaign_types(tier: str) -> List[str]:
     """
     Get allowed campaign types for a subscription tier.
@@ -668,6 +691,7 @@ def _campaign_to_response(campaign: dict) -> CampaignResponse:
         creative=CampaignCreative(**creative),
         impressions=impressions, clicks=clicks,
         conversions=campaign.get("conversions") or 0, ctr=ctr,
+        included_in_pro=bool(campaign.get("included_in_pro")),
         created_at=campaign.get("created_at") or datetime.now(timezone.utc),
         updated_at=campaign.get("updated_at") or datetime.now(timezone.utc)
     )

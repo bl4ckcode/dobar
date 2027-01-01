@@ -82,7 +82,9 @@ class MenuReaderNetworkDatasource implements MenuReaderDatasource {
 
   Never _handleError(DioException e) {
     final statusCode = e.response?.statusCode;
-    final detail = e.response?.data?['detail'];
+    final body = e.response?.data;
+    final data = body is Map ? body : const {};
+    final detail = (data['message'] ?? data['detail']) as String?;
 
     if (statusCode == 400) {
       throw ServerException(

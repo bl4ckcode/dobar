@@ -6,7 +6,9 @@ import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_event.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
 import 'package:barz/shared/presentation/widget/theme_toggle_button.dart';
-import 'package:barz/ui/business/widgets/pro_plan_sheet.dart';
+import 'package:barz/core/rbac/rbac.dart';
+import 'package:barz/features/advertising/presentation/widgets/plans/business_plans_sheet.dart';
+import 'package:barz/features/advertising/presentation/widgets/plans/pro_badge.dart';
 
 /// Type 1: Reusable toolbar for business pages with specific actions.
 /// Used in Staff Management and Menu Management.
@@ -470,26 +472,11 @@ class ProfilePopupMenu extends StatelessWidget {
               ),
             );
 
-            // Pro plan upgrade for owners
-            if (sessionReady.session.isBarOwner) {
+            final activeRole = sessionReady.session.activeBar?.role;
+            if (activeRole == BarRole.owner || activeRole == BarRole.admin) {
               items.add(const PopupMenuDivider());
               items.add(
-                const PopupMenuItem(
-                  value: 'upgrade_pro',
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.crown, size: 18, color: barzGold),
-                      SizedBox(width: 8),
-                      Text(
-                        'Unlock Dobar Pro',
-                        style: TextStyle(
-                          color: barzGold,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                const PopupMenuItem(value: 'dobar_pro', child: ProBadge()),
               );
             }
 
@@ -523,8 +510,11 @@ class ProfilePopupMenu extends StatelessWidget {
               context.read<SessionBloc>().add(
                 const SessionEvent.switchToClientMode(),
               );
-            } else if (value == 'upgrade_pro') {
-              importProPlanAndShow(context);
+            } else if (value == 'dobar_pro') {
+              BusinessPlansSheet.show(
+                context,
+                barId: sessionReady!.session.activeBar!.barId,
+              );
             } else if (value == 'logout') {
               context.read<SessionBloc>().add(const SessionEvent.logout());
             }
@@ -541,9 +531,5 @@ class ProfilePopupMenu extends StatelessWidget {
       return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
     }
     return name.substring(0, 1).toUpperCase();
-  }
-
-  void importProPlanAndShow(BuildContext context) {
-    ProPlanSheet.show(context);
   }
 }

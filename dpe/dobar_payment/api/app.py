@@ -22,6 +22,7 @@ from .schemas import (
     HealthResponse,
     MercadoPagoAuthorizeRequest,
     MercadoPagoCancelRequest,
+    MercadoPagoPlanRequest,
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
@@ -109,6 +110,10 @@ def _load_gateways_from_env() -> dict:
                     "MP_CREDENTIAL_KEYS",
                     "MP_WEBHOOK_SECRET",
                     "MP_NOTIFICATION_URL",
+                    "MP_PLATFORM_ACCESS_TOKEN",
+                    "MP_PLATFORM_COLLECTOR_ID",
+                    "MP_PLATFORM_TEST_MODE",
+                    "MP_PLAN_RETURN_URL",
                     "MP_APPLICATION_FEE_BPS",
                     "MP_OAUTH_TEST_TOKEN",
                     "MP_REWRITE_TEST_BUYER_EMAIL",
@@ -181,9 +186,10 @@ def create_app(
         bypass_paths = ["/health", "/docs", "/redoc", "/openapi.json"]
         is_webhook = request.url.path.startswith("/webhooks/")
         
-        if enable_auth and request.url.path not in bypass_paths and not is_webhook:
+        is_plan = request.url.path == "/mercadopago/plans/checkout"
+        if is_plan or (enable_auth and request.url.path not in bypass_paths and not is_webhook):
             authenticated, service_name = verify_service_auth(headers)
-            if not authenticated:
+            if not authenticated or (is_plan and headers.get("x-service-auth") == "dev-secret"):
                 return JSONResponse(
                     status_code=401,
                     content={
@@ -299,6 +305,13 @@ def create_app(
     async def mercadopago_refresh(request: MercadoPagoRefreshRequest):
         response, status_code = await MercadoPagoRoutes.refresh(request)
         if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=response.model_dump())
+        return response
+
+    @app.post("/mercadopago/plans/checkout")
+    async def mercadopago_plan_checkout(request: MercadoPagoPlanRequest) -> dict[str, Any]:
+        response, status_code = await MercadoPagoRoutes.plan_checkout(request)
+        if isinstance(response, ErrorResponse):
             raise HTTPException(status_code=status_code, detail=response.model_dump())
         return response
 

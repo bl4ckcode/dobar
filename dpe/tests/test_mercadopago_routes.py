@@ -47,6 +47,14 @@ class Provider:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
+        if path == "/checkout/preferences":
+            return httpx.Response(
+                201,
+                json={
+                    "collector_id": 6655,
+                    "init_point": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=1",
+                },
+            )
         if path == "/oauth/token":
             return self.token_response
         if path == "/v1/payments" and request.method == "POST":
@@ -90,6 +98,10 @@ def gateway(provider):
             "MP_REDIRECT_URI": "https://api.example.com/payments/mercadopago/callback",
             "MP_CREDENTIAL_KEYS": KEY,
             "MP_WEBHOOK_SECRET": WEBHOOK_SECRET,
+            "MP_PLATFORM_ACCESS_TOKEN": "platform",
+            "MP_PLATFORM_COLLECTOR_ID": "6655",
+            "MP_NOTIFICATION_URL": "https://dpe.test/webhooks/mercadopago",
+            "MP_PLAN_RETURN_URL": "https://dashboard.test/business",
         },
         transport=httpx.MockTransport(provider),
     )
@@ -409,3 +421,109 @@ def test_list_cards_route_returns_ids_and_dates(client, gateway):
     assert response.status_code == 200, response.text
     assert response.json()["cards"][0]["card_id"] == "k1"
     assert gateway.list_cards.await_args.kwargs["customer"] == {"email": "ana@example.com"}
+
+
+def test_plan_preference_uses_platform_and_replays_once(gateway, provider, monkeypatch):
+    monkeypatch.setenv("DPE_SERVICE_SECRET", "svc")
+    client = TestClient(create_app(enable_auth=True, gateways={}))
+    path = "/mercadopago/plans/checkout"
+    body = {
+        "reference": str(uuid.uuid4()),
+        "cycle": "annual",
+        "plan": "master",
+        "amount_cents": 199000,
+    }
+    assert client.post(path, json=body).status_code == 401
+    client.headers["X-Service-Auth"] = "svc"
+    assert client.post(path, json={**body, "seller_credential": "x"}).status_code == 422
+    first = client.post(path, json=body)
+    assert first.status_code == 200
+    assert first.json()["checkout_url"].startswith("https://www.mercadopago.com.br/")
+    assert client.post(path, json=body).json() == first.json()
+    assert client.post(path, json={**body, "amount_cents": 1}).status_code == 409
+    (request,) = provider.requests
+    assert request.headers["Authorization"] == "Bearer platform"
+    assert request.headers["X-Idempotency-Key"] == body["reference"]
+    preference = json.loads(request.content)
+    assert preference["external_reference"] == "dobar-plan:" + body["reference"]
+    assert preference["items"][0]["unit_price"] == 1990
+    assert preference["payment_methods"]["installments"] == 12
+    assert "application_fee" not in preference and "marketplace_fee" not in preference
+
+
+def test_plan_checkout_fails_closed(client, gateway, provider, monkeypatch):
+    body = {"reference": str(uuid.uuid4()), "cycle": "monthly", "plan": "pro", "amount_cents": 4900}
+    path = "/mercadopago/plans/checkout"
+    monkeypatch.delenv("DPE_SERVICE_SECRET", raising=False)
+    assert client.post(path, json=body).status_code == 401
+    monkeypatch.setenv("DPE_SERVICE_SECRET", "dev-secret")
+    client.headers["X-Service-Auth"] = "dev-secret"
+    assert client.post(path, json=body).status_code == 401
+    monkeypatch.setenv("DPE_SERVICE_SECRET", "svc")
+    assert client.post(path, json=body).status_code == 401
+    client.headers["X-Service-Auth"] = "svc"
+    gateway.platform_collector = "777"
+    assert client.post("/mercadopago/plans/checkout", json=body).status_code == 503
+    gateway._platform_token = ""
+    assert client.post("/mercadopago/plans/checkout", json=body).status_code == 503
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("status", ["approved", "refunded", "charged_back", "rejected"])
+def test_plan_webhook_uses_verified_platform_state(provider, client, backend, status, monkeypatch):
+    monkeypatch.setenv("BARZ_BACKEND_API_KEY", "test-api-key")
+    lookup, post = backend
+    reference = str(uuid.uuid4())
+    provider.payments["42"] = {
+        "id": 42,
+        "live_mode": True,
+        "status": status,
+        "collector_id": 6655,
+        "external_reference": f"dobar-plan:{reference}",
+        "transaction_amount": 49.01,
+        "currency_id": "BRL",
+    }
+    assert notify(client, 42, {}, user_id=6655).status_code == 401
+    assert not provider.requests
+    assert notify(client, 42, signed_headers(42), user_id=6655).status_code == 200
+    assert provider.requests[0].headers["Authorization"] == "Bearer platform"
+    lookup.assert_not_called()
+    post.assert_awaited_once()
+    assert post.call_args.args[0] == "http://backend.test/payments/internal/mercadopago/plans"
+    assert post.call_args.kwargs["headers"]["X-Service-Auth"] == "svc"
+    assert post.call_args.kwargs["headers"]["X-API-Key"] == "test-api-key"
+    assert post.call_args.kwargs["json"] == {
+        "reference": reference,
+        "payment_id": "42",
+        "status": status,
+        "amount_cents": 4901,
+        "currency": "BRL",
+    }
+    if status == "approved":
+        provider.payments["42"]["transaction_amount_refunded"] = 1
+        assert notify(client, 42, signed_headers(42), user_id=6655).status_code == 200
+        assert post.call_args.kwargs["json"]["status"] == "in_mediation"
+    post.side_effect = httpx.ConnectError("offline")
+    assert notify(client, 42, signed_headers(42), user_id=6655).status_code == 503
+
+
+def test_plan_webhook_rejects_forged_seller(provider, client, backend):
+    lookup, post = backend
+    provider.payments["42"] = {
+        "id": 42,
+        "live_mode": True,
+        "status": "approved",
+        "collector_id": 998877,
+        "external_reference": f"dobar-plan:{uuid.uuid4()}",
+        "transaction_amount": 49,
+        "currency_id": "BRL",
+        "metadata": {"dpe_payment_id": "spoof"},
+    }
+    assert notify(client, 42, signed_headers(42), user_id=6655).json()["status"] == "ignored"
+    lookup.assert_not_called()
+    provider.payments["42"]["collector_id"] = 6655
+    provider.payments["42"]["live_mode"] = False
+    assert notify(client, 42, signed_headers(42), user_id=6655).json()["status"] == "ignored"
+    provider.payments["42"]["live_mode"] = True
+    assert notify(client, 42, signed_headers(42), user_id=998877).json()["status"] == "ignored"
+    post.assert_not_called()

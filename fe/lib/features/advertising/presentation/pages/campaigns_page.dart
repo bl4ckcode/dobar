@@ -15,7 +15,7 @@ import 'package:barz/l10n/app_localizations.dart';
 import '../widgets/campaign_card.dart';
 import '../widgets/campaign_analytics_sheet.dart';
 import '../widgets/multi_step_campaign_sheet.dart';
-import '../widgets/subscription_plans_sheet.dart';
+import '../widgets/plans/business_plans_sheet.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -528,9 +528,9 @@ class _CampaignsPageContentState extends State<_CampaignsPageContent> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Desbloqueie o Barz VIP',
-                  style: TextStyle(
+                Text(
+                  AppLocalizations.of(context)!.plans_banner_title,
+                  style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,
@@ -538,7 +538,7 @@ class _CampaignsPageContentState extends State<_CampaignsPageContent> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Créditos mensais, prioridade nos destaques e relatórios avançados.',
+                  AppLocalizations.of(context)!.plans_banner_body,
                   style: TextStyle(fontSize: 12, color: dobar.labelSecondary),
                 ),
               ],
@@ -550,9 +550,10 @@ class _CampaignsPageContentState extends State<_CampaignsPageContent> {
               final sessionState = context.read<SessionBloc>().state;
               if (sessionState is SessionReady &&
                   sessionState.session.activeBar != null) {
-                SubscriptionPlansSheet.show(
+                BusinessPlansSheet.show(
                   context,
-                  sessionState.session.activeBar!.barId,
+                  barId: sessionState.session.activeBar!.barId,
+                  view: PlansView.campaigns,
                 );
               }
             },
@@ -1159,16 +1160,19 @@ class _BalanceChip extends StatelessWidget {
               .where((e) => (e.value) > 0)
               .map((e) => '${e.value} ${_shortBucket(e.key)}')
               .join(' · ');
-    final display = subtitle.isEmpty ? 'Sem créditos — ver planos' : subtitle;
+    final display = subtitle.isEmpty
+        ? AppLocalizations.of(context)!.plans_see_campaigns
+        : subtitle;
 
     return GestureDetector(
       onTap: () {
         final sessionState = context.read<SessionBloc>().state;
         if (sessionState is SessionReady &&
             sessionState.session.activeBar != null) {
-          SubscriptionPlansSheet.show(
+          BusinessPlansSheet.show(
             context,
-            sessionState.session.activeBar!.barId,
+            barId: sessionState.session.activeBar!.barId,
+            view: PlansView.campaigns,
           );
         }
       },

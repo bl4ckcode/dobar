@@ -90,8 +90,11 @@ extension DobarColorsContext on BuildContext {
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
   ThemeData get theme => Theme.of(this);
 
+  Color get goldInk =>
+      isDark ? const Color(0xFFFFDE4E) : const Color(0xFF866300);
+
   Color staffRoleInk(String role) => switch (role) {
-    'owner' => isDark ? const Color(0xFFFFDE4E) : const Color(0xFF866300),
+    'owner' => goldInk,
     'admin' => isDark ? const Color(0xFF64A1EE) : const Color(0xFF1762B6),
     'manager' => isDark ? const Color(0xFF44BE8D) : const Color(0xFF007651),
     'cashier' => isDark ? const Color(0xFFBE8CE1) : const Color(0xFF7D45A2),

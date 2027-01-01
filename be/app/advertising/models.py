@@ -7,7 +7,8 @@ Based on: docs/business/ADVERTISING_BACKEND.md
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import (
-    Column, Integer, String, Numeric, DateTime, Boolean, 
+    false,
+    Column, Integer, String, Numeric, DateTime, Boolean, CheckConstraint,
     ForeignKey, Enum as SQLEnum, Index, Text, JSON
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -136,6 +137,7 @@ class AdvertisingSubscription(Base):
     # Billing cycle
     billing_cycle_start = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     next_billing_date = Column(DateTime(timezone=True), nullable=True)
+    prepaid_reference = Column(String(36))
     payment_method_id = Column(String(100), nullable=True)  # Gateway reference (Stripe/Stone)
     
     # Timestamps
@@ -226,6 +228,8 @@ class AdvertisingCampaign(Base):
     # Budget optimizer flag
     budget_optimizer_enabled = Column(Boolean, default=False, server_default='false')
     
+    included_in_pro = Column(Boolean, nullable=False, server_default=false())
+
     # Estimated performance (pre-launch estimates)
     estimated_performance = Column(JSON, default={})  # {"daily_reach": 1200, "estimated_clicks": 85, "estimated_impressions": 4500}
     
@@ -421,3 +425,38 @@ class RegionPricing(Base):
 
     def __repr__(self):
         return f"<RegionPricing(region={self.region_code}, currency={self.currency})>"
+
+
+class BusinessPlanPurchase(Base):
+    __tablename__ = "business_plan_purchases"
+
+    reference = Column(String(36), primary_key=True)
+    bar_id = Column(Integer, ForeignKey("bars.id"), nullable=False)
+    plan = Column(String(12), nullable=False)
+    cycle = Column(String(12), nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    payment_id = Column(String(64), unique=True)
+    checkout_url = Column(Text)
+    review_payment_ids = Column(JSON)
+    suspended_credits = Column(JSON)
+    status = Column(String(32), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    starts_at = Column(DateTime(timezone=True))
+    ends_at = Column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0"),
+        Index("ix_business_plan_bar_created", "bar_id", "created_at"),
+    )
+
+
+class BusinessAllowanceUse(Base):
+    __tablename__ = "business_allowance_uses"
+
+    id = Column(Integer, primary_key=True)
+    bar_id = Column(Integer, ForeignKey("bars.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(12), nullable=False)
+    campaign_id = Column(Integer, ForeignKey("advertising_campaigns.id", ondelete="SET NULL"))
+    created_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_business_allowance_uses_lookup", "bar_id", "kind", "created_at"),)

@@ -367,6 +367,7 @@ class CampaignResponse(BaseModel):
     clicks: int
     conversions: int
     ctr: float
+    included_in_pro: bool = False
     created_at: datetime
     updated_at: datetime
     
@@ -488,6 +489,7 @@ class FeaturedAd(BaseModel):
     tagline: Optional[str]
     distance_km: float
     campaign_id: int
+    category: Optional[str] = None
 
 
 class SearchAd(BaseModel):
@@ -612,6 +614,13 @@ class PlacementRateCard(BaseModel):
     usable: bool = True
 
 
+class ProCampaignAllowance(BaseModel):
+    remaining: int
+    campaign_types: List[str]
+    radius_km: int
+    run_days: int
+
+
 class AdRateCardResponse(BaseModel):
     """Region rate card consumed by the bar campaign wizard"""
     region_code: str
@@ -620,6 +629,7 @@ class AdRateCardResponse(BaseModel):
     placements: Dict[str, PlacementRateCard]
     credit_buckets: List[str]
     credits_by_tier: Dict[str, CreditsBalance]
+    pro_allowance: Optional[ProCampaignAllowance] = None
     credits_available: CreditsBalance
     generated_at: datetime
 

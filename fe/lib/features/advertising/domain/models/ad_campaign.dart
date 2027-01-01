@@ -116,6 +116,7 @@ abstract class AdCampaign with _$AdCampaign {
     @JsonKey(name: 'budget_remaining', fromJson: _doubleFromJson)
     @Default(0.0)
     double budgetRemaining,
+    @JsonKey(name: 'included_in_pro') @Default(false) bool includedInPro,
     @Default(0) int impressions,
     @Default(0) int clicks,
     @Default(0) int conversions,

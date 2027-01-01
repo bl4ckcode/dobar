@@ -35,6 +35,8 @@ Observed source references (inspection only; no runtime or E2E validation):
 
 ## Contracts and compatibility
 
+When prepaid plans are enabled, each venue has a monthly scan allowance defined in [B11](B11-subscription-purchase.md); reaching it returns `PLAN_LIMIT_REACHED` and failed scans are not counted.
+
 Existing extraction response categories/items/confidence and authenticated bulk save contracts; exported/generated content is input, not trusted instructions.
 
 Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; update canonical contracts in the implementing change. Preserve deployed callers and existing data.
