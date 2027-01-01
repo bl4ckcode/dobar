@@ -45,7 +45,11 @@ class LiveOrdersBloc extends Bloc<LiveOrdersEvent, LiveOrdersState> {
   DateTime? _lastHeard;
   int? _barId;
   int _socketGeneration = 0;
-  int _fetch = 0;
+  int _reads = 0;
+
+  /// Reads up to this one are obsolete. A failed silent refresh does not
+  /// advance it, so it cannot discard a slower read that succeeds.
+  int _settled = 0;
 
   LiveOrdersBloc({
     required this.getLiveOrdersUseCase,
@@ -75,9 +79,11 @@ class LiveOrdersBloc extends Bloc<LiveOrdersEvent, LiveOrdersState> {
       _pollTimer = Timer.periodic(pollInterval, (_) => _onPoll());
     }
     emit(const LiveOrdersState.loading());
-    final fetch = ++_fetch;
+    _settled = _reads; // earlier reads may be for another bar
+    final read = ++_reads;
     final result = await getLiveOrdersUseCase(barId);
-    if (fetch != _fetch) return; // a newer read replaces this one
+    if (read <= _settled) return;
+    _settled = read;
     result.fold(
       (failure) => emit(
         LiveOrdersState.error(failure.message ?? 'Failed to load orders'),
@@ -90,21 +96,32 @@ class LiveOrdersBloc extends Bloc<LiveOrdersEvent, LiveOrdersState> {
   Future<void> _reload(Emitter<LiveOrdersState> emit) async {
     final barId = _barId;
     if (barId == null) return;
-    final fetch = ++_fetch;
+    final read = ++_reads;
     final result = await getLiveOrdersUseCase(barId);
-    if (fetch != _fetch) return;
-    result.fold((_) {}, (orders) {
-      // The live queue omits completed orders; keep the ones already on
-      // screen for the "completed" tab.
-      final ids = {for (final order in orders) order.id};
-      final done = _orders.where(
-        (order) =>
-            order.barId == barId &&
-            order.status == 'completed' &&
-            !ids.contains(order.id),
-      );
-      emit(LiveOrdersState.loaded([...orders, ...done]));
-    });
+    if (read <= _settled) return;
+    result.fold(
+      (failure) {
+        // With nothing on screen to keep, say so instead of spinning forever.
+        if (state.maybeMap(loaded: (_) => false, orElse: () => true)) {
+          emit(
+            LiveOrdersState.error(failure.message ?? 'Failed to load orders'),
+          );
+        }
+      },
+      (orders) {
+        _settled = read;
+        // The live queue omits completed orders; keep the ones already on
+        // screen for the "completed" tab.
+        final ids = {for (final order in orders) order.id};
+        final done = _orders.where(
+          (order) =>
+              order.barId == barId &&
+              order.status == 'completed' &&
+              !ids.contains(order.id),
+        );
+        emit(LiveOrdersState.loaded([...orders, ...done]));
+      },
+    );
   }
 
   List<LiveOrderModel> get _orders =>
@@ -134,20 +151,32 @@ class LiveOrdersBloc extends Bloc<LiveOrdersEvent, LiveOrdersState> {
     );
 
     // Other orders may have arrived meanwhile: change only this one.
-    result.fold(
-      (failure) {
-        final reverted = _withStatus(orderId, previous.status);
-        emit(
-          LiveOrdersState.error(failure.message ?? 'Failed to update status'),
-        );
-        emit(LiveOrdersState.loaded(reverted));
-      },
-      (updated) => emit(
+    result.fold((failure) {
+      final reverted = _withStatus(orderId, previous.status);
+      emit(LiveOrdersState.error(failure.message ?? 'Failed to update status'));
+      emit(LiveOrdersState.loaded(reverted));
+    }, (updated) => _onStatusSaved(barId, updated, emit));
+  }
+
+  void _onStatusSaved(
+    int barId,
+    LiveOrderModel updated,
+    Emitter<LiveOrdersState> emit,
+  ) {
+    if (barId != _barId) return;
+    _settled = _reads; // reads started before this answer may predate it
+    if (state.maybeMap(loaded: (_) => true, orElse: () => false)) {
+      // From the typed getter: the state's own list is dynamic.
+      final listed = _orders.any((order) => order.id == updated.id);
+      emit(
         LiveOrdersState.loaded([
-          for (final order in _orders) order.id == orderId ? updated : order,
+          for (final order in _orders) order.id == updated.id ? updated : order,
+          // An overlapping read may already have dropped it.
+          if (!listed) updated,
         ]),
-      ),
-    );
+      );
+    }
+    _requestRefresh(); // replaces whatever was just made obsolete
   }
 
   Future<void> _onReceiveWebSocketEvent(

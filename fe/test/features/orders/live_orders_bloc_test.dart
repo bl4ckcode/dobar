@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:barz/core/error/failures.dart';
 import 'package:barz/core/services/websocket/websocket_service.dart';
 import 'package:barz/features/orders/domain/models/live_order_model.dart';
 import 'package:barz/features/orders/domain/usecases/live_orders_usecases.dart';
@@ -56,10 +57,13 @@ void main() {
     when(() => getOrders(17)).thenAnswer((_) async => Right([...server]));
   });
 
-  LiveOrdersBloc build({Duration poll = const Duration(hours: 1)}) {
+  LiveOrdersBloc build({
+    Duration poll = const Duration(hours: 1),
+    _UpdateStatus? update,
+  }) {
     final bloc = LiveOrdersBloc(
       getLiveOrdersUseCase: getOrders,
-      updateLiveOrderStatusUseCase: _UpdateStatus(),
+      updateLiveOrderStatusUseCase: update ?? _UpdateStatus(),
       pollInterval: poll,
       socketFactory: (_) async {
         final socket = _Socket();
@@ -95,6 +99,61 @@ void main() {
     });
     await pumpEventQueue();
     expect(shown(bloc), ['2:confirmed', '1:completed']);
+  });
+
+  test('a failed refresh does not discard the slower first load', () async {
+    final first = Completer<Either<Failure, List<LiveOrderModel>>>();
+    var reads = 0;
+    when(() => getOrders(17)).thenAnswer(
+      (_) async => ++reads == 1
+          ? await first.future
+          : Left(ServerFailure.unknown('offline')),
+    );
+    final bloc = build();
+    await pumpEventQueue();
+    sockets.single.push({'type': 'new_order', 'order_id': 2});
+    await pumpEventQueue();
+    // Nothing to keep on screen: an error, not an endless spinner.
+    expect(
+      bloc.state.maybeMap(error: (_) => true, orElse: () => false),
+      isTrue,
+    );
+
+    first.complete(Right([_order(1)]));
+    await pumpEventQueue();
+    expect(shown(bloc), ['1:confirmed']);
+  });
+
+  test('a read started before a saved completion cannot undo it', () async {
+    server = [_order(1, 'ready')];
+    final update = _UpdateStatus();
+    final saved = Completer<Either<Failure, LiveOrderModel>>();
+    when(
+      () => update(barId: 17, orderId: '1', newStatus: 'completed'),
+    ).thenAnswer((_) => saved.future);
+    final bloc = build(update: update);
+    await pumpEventQueue();
+
+    bloc.add(const LiveOrdersEvent.updateOrderStatus(17, '1', 'completed'));
+    await pumpEventQueue();
+    final slow = Completer<Either<Failure, List<LiveOrderModel>>>();
+    when(() => getOrders(17)).thenAnswer((_) => slow.future);
+    sockets.single.push({'type': 'new_order', 'order_id': 2});
+    await pumpEventQueue();
+
+    // From here on the live queue no longer lists the completed order.
+    when(
+      () => getOrders(17),
+    ).thenAnswer((_) async => const Right(<LiveOrderModel>[]));
+    saved.complete(Right(_order(1, 'completed')));
+    await pumpEventQueue();
+    slow.complete(Right([_order(1, 'ready')]));
+    await pumpEventQueue();
+    expect(shown(bloc), ['1:completed']);
+
+    sockets.single.push({'type': 'order_update', 'order_id': 9});
+    await pumpEventQueue();
+    expect(shown(bloc), ['1:completed']);
   });
 
   test('polls, and replaces a socket that gave up', () async {

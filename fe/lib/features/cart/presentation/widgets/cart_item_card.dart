@@ -46,14 +46,8 @@ class _CartItemCardState extends State<CartItemCard> {
 
   void _decrease() {
     if (_remove.running) return;
-    _remove.run(() async {
-      // Taking the last one removes the card, so let the spinner show first.
-      if (item.quantity == 1) {
-        await Future<void>.delayed(ButtonActivity.minSpin);
-        if (!mounted) return;
-      }
-      widget.onQuantityChanged(item.quantity - 1);
-    });
+    // Applied at once: checkout must never see a unit the customer removed.
+    _remove.run(() => widget.onQuantityChanged(item.quantity - 1));
   }
 
   @override
