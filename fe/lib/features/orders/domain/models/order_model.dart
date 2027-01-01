@@ -110,7 +110,11 @@ class OrderModel {
       totalPrice: (json['total_price'] as num?)?.toDouble() ?? 0.0,
       items:
           (json['items'] as List<dynamic>?)
-              ?.map((e) => OrderItemModel.fromJson(e))
+              ?.map(
+                (e) => OrderItemModel.fromJson(
+                  Map<String, dynamic>.from(e as Map),
+                ),
+              )
               .toList() ??
           [],
       createdAt: parseApiDateTime(json['created_at']),

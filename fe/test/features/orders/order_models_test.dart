@@ -71,6 +71,27 @@ void main() {
   });
 
   group('OrderModel timeline', () {
+    test('reads order items restored as dynamically typed maps', () {
+      final order = OrderModel.fromJson({
+        ...timelineJson(),
+        'items': [
+          <dynamic, dynamic>{
+            'id': 1,
+            'order_id': 1390,
+            'menu_item_id': 42,
+            'menu_item_name': 'Drink',
+            'quantity': 2,
+            'unit_price': 10,
+            'total_price': 20,
+          },
+        ],
+      });
+
+      expect(order.items.single.menuItemName, 'Drink');
+      expect(order.items.single.quantity, 2);
+      expect(order.items.single.totalPrice, 20.0);
+    });
+
     test('parses history rows whose timestamp is null', () {
       final order = OrderModel.fromJson(timelineJson());
 
