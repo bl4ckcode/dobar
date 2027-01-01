@@ -46,7 +46,10 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 - **C07-AC03** — Checkout confirms the check-in location or requests a valid delivery/table location and retains it on the resulting order.
 - **C07-AC04** — Order creation and payment retries preserve one logical order; mismatched venue/items and client-modified totals are rejected by server authority.
 
-- **C07-AC05** — From a pending payment, the customer can leave via the cart toolbar and reopen the cart from the trailing Home toolbar shortcut. The shortcut appears for a nonempty cart or a pending order with items, and reopening a pending order offers to resume its payment.
+- **C07-AC05** — From a pending payment, the customer can leave via the cart toolbar and reopen the cart from the trailing Home toolbar shortcut. The shortcut appears for a nonempty cart or a pending order with items, and reopening a pending order offers to resume its payment. An unpaid order expires with its check-in: without an active check-in at its venue it is neither shown nor resumable. Paid orders are unaffected.
+- **C07-AC06** — With a check-in, the Cart tab shows the active order, unpaid order, cart and recent orders that exist, each loading and failing independently. Without one, it shows only the last three orders, excluding unpaid ones, and access to the full history. Opened from a menu, the same screen prioritizes the cart and payment.
+- **C07-AC07** — A cart whose venue differs from the active check-in names both venues, keeps its items and cannot be paid until the customer checks in there.
+- **C07-AC08** — Adding an item from another venue asks for confirmation in a bottom sheet. Confirming replaces the cart with the new item; dismissing leaves the cart unchanged.
 
 ## Validation scenarios and evidence
 

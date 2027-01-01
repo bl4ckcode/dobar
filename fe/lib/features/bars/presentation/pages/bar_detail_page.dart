@@ -13,6 +13,7 @@ import 'package:barz/features/bars/presentation/bloc/bar_state.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_event.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
+import 'package:barz/features/cart/presentation/widgets/switch_venue_sheet.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -290,6 +291,7 @@ class _MenuPageViewState extends State<_MenuPageView> {
           key: ValueKey('item_${item.id}_$_selectedCategory'),
           item: item,
           barId: widget.barId,
+          barName: widget.barName,
           index: index,
         );
       },
@@ -448,12 +450,14 @@ class _HeaderCartBadge extends StatelessWidget {
 class _MenuItem extends StatelessWidget {
   final MenuItemModel item;
   final int barId;
+  final String barName;
   final int index;
 
   const _MenuItem({
     super.key,
     required this.item,
     required this.barId,
+    required this.barName,
     required this.index,
   });
 
@@ -487,7 +491,15 @@ class _MenuItem extends StatelessWidget {
             price: item.price,
             quantity: quantity,
             onAdd: () async {
-              if (!await CheckinGate.ensure(context, barId) || !context.mounted) {
+              if (!await confirmCartVenue(
+                    context,
+                    barId: barId,
+                    barName: barName,
+                    itemName: item.itemName,
+                  ) ||
+                  !context.mounted ||
+                  !await CheckinGate.ensure(context, barId) ||
+                  !context.mounted) {
                 return;
               }
               context.read<CartBloc>().add(

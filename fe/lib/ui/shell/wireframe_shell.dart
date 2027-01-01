@@ -1,5 +1,9 @@
 import 'package:barz/features/checkin/presentation/checkin_gate.dart';
-import 'package:barz/features/checkin/presentation/bloc/checkin_event.dart';
+import 'package:barz/features/cart/presentation/cart_hub_view.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_event.dart'
+    hide Checkout;
+import 'package:barz/features/checkin/presentation/bloc/checkin_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -53,6 +57,7 @@ class _WireframeShellState extends State<WireframeShell> {
     super.initState();
     final cart = getItInjector<CartBloc>();
     if (cart.state is CartInitial) cart.add(const LoadCart());
+    getItInjector<CheckinBloc>().add(const LoadActiveCheckin());
     // Browsing never prompts: only pick up a position when permission was
     // already granted. Check-in/ordering explain and request it on demand.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -76,8 +81,9 @@ class _WireframeShellState extends State<WireframeShell> {
             _homeTab => const HomeConnected(),
             _findTab => FindConnected(viewKey: _findConnectedKey),
             _cartTab => CartPage(
-              showBackButton: false,
-              onPendingBack: () => _onItemTapped(_homeTab),
+              mode: CartPageMode.hub,
+              onCheckin: _openCheckin,
+              onFindBars: () => _onItemTapped(_findTab),
             ),
             _ => const ProfileWireframe(),
           };
@@ -87,18 +93,8 @@ class _WireframeShellState extends State<WireframeShell> {
     );
   }
 
-  Future<void> _onItemTapped(int index) async {
+  void _onItemTapped(int index) {
     if (index == _selectedIndex) return;
-    if (index == _cartTab) {
-      final cart = getItInjector<CartBloc>().state;
-      final venue = cart is CartLoaded
-          ? cart.barId ?? cart.cart.items.firstOrNull?.barId
-          : cart is CheckoutSuccess
-          ? cart.result.barId
-          : null;
-      if (venue != null && !await CheckinGate.ensure(context, venue)) return;
-      if (!mounted) return;
-    }
     // Save the leaving tab's scroll offset, then swap controllers.
     if (_scroll.hasClients) {
       _session.scrollOffsets[_selectedIndex] = _scroll.offset;
@@ -183,59 +179,69 @@ class _WireframeShellState extends State<WireframeShell> {
                   onTap: () => _onItemTapped(1),
                 ),
                 SizedBox(width: _NavBarMetrics.notchWidth),
-                BlocBuilder<CartBloc, CartState>(
-                  builder: (context, state) {
-                    final itemCount = switch (state) {
-                      CartLoaded(:final cart) => cart.items.length,
-                      CheckoutSuccess(:final result) => result.items.length,
-                      _ => 0,
-                    };
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        _NavItem(
-                          icon: Icons.shopping_cart_outlined,
-                          selectedIcon: Icons.shopping_cart,
-                          label: 'Cart',
-                          isSelected: _selectedIndex == 2,
-                          onTap: () => _onItemTapped(2),
-                        ),
-                        if (itemCount > 0)
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child:
-                                Container(
-                                      padding: const EdgeInsets.all(4),
-                                      decoration: const BoxDecoration(
-                                        color: Colors.deepOrange,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Text(
-                                        itemCount > 9
-                                            ? '9+'
-                                            : itemCount.toString(),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    )
-                                    .animate(
-                                      onPlay: (controller) =>
-                                          controller.repeat(reverse: true),
-                                    )
-                                    .scale(
-                                      begin: const Offset(1, 1),
-                                      end: const Offset(1.2, 1.2),
-                                      duration: 1000.ms,
-                                      curve: Curves.easeInOut,
-                                    ),
-                          ),
-                      ],
-                    );
-                  },
+                BlocBuilder<CheckinBloc, CheckinState>(
+                  bloc: getItInjector<CheckinBloc>(),
+                  builder: (context, checkin) =>
+                      BlocBuilder<CartBloc, CartState>(
+                        builder: (context, state) {
+                          final venue = checkin.isCheckedIn
+                              ? checkin.activeCheckin?.barId
+                              : null;
+                          final itemCount = switch (state) {
+                            CartLoaded(:final cart) when venue != null =>
+                              cart.items.length,
+                            CheckoutSuccess(:final result)
+                                when venue != null && result.barId == venue =>
+                              result.items.length,
+                            _ => 0,
+                          };
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              _NavItem(
+                                icon: Icons.shopping_cart_outlined,
+                                selectedIcon: Icons.shopping_cart,
+                                label: 'Cart',
+                                isSelected: _selectedIndex == 2,
+                                onTap: () => _onItemTapped(2),
+                              ),
+                              if (itemCount > 0)
+                                Positioned(
+                                  top: 4,
+                                  right: 4,
+                                  child:
+                                      Container(
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: const BoxDecoration(
+                                              color: Colors.deepOrange,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Text(
+                                              itemCount > 9
+                                                  ? '9+'
+                                                  : itemCount.toString(),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          )
+                                          .animate(
+                                            onPlay: (controller) => controller
+                                                .repeat(reverse: true),
+                                          )
+                                          .scale(
+                                            begin: const Offset(1, 1),
+                                            end: const Offset(1.2, 1.2),
+                                            duration: 1000.ms,
+                                            curve: Curves.easeInOut,
+                                          ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                 ),
                 _NavItem(
                   icon: Icons.person_outline,

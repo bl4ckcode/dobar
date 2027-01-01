@@ -33,7 +33,9 @@ class _OrdersView extends StatelessWidget {
       builder: (context, state) {
         final bloc = context.read<OrderBloc>();
         final orders = state is OrdersLoaded
-            ? [...state.paginatedOrders.orders]
+            ? state.paginatedOrders.orders
+                  .where((order) => !order.isUnpaid)
+                  .toList()
             : <OrderModel>[];
         orders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
         return ProfileFrame(
@@ -60,7 +62,7 @@ class _OrdersView extends StatelessWidget {
               ),
             ],
             if (state is OrdersLoaded) ...[
-              if (orders.isEmpty) ...[
+              if (orders.isEmpty && state.hasReachedMax) ...[
                 Text(l10n.orders_empty),
                 Text(l10n.orders_empty_subtitle),
               ],

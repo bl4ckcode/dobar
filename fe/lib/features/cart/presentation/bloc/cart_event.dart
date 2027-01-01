@@ -31,7 +31,7 @@ sealed class CartEvent with _$CartEvent {
     List<String>? activePromotionIds,
     double? expectedTotal,
   }) = Checkout;
-  const factory CartEvent.syncCart() = SyncCart;
+  const factory CartEvent.syncCart({@Default(false) bool force}) = SyncCart;
 
   /// Drops all cart state (account change or logout).
   const factory CartEvent.resetCart() = ResetCart;

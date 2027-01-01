@@ -708,6 +708,10 @@ Bar owners use this tool to digitize their physical menus. They can scan a paper
 
 ---
 
+### Cart and Orders Hub — Cart Tab + Menu Flow (NEW)
+
+Use the [cart and orders prompt](../../.specs/mvp-v0.1/cart-orders-hub/lovable-prompt.md) to redesign `CartPage` with two modes: focused (opened from a venue menu) and hub (opened from the bottom navigation: active order, unpaid order, cart and recent orders when checked in; only the last three orders otherwise). It also covers the bottom sheet confirming that the cart is emptied when adding from another venue. It requests exportable React + TypeScript with simulated data. The [source handoff](../../.specs/mvp-v0.1/cart-orders-hub/react-source-handoff.md) holds the criterion mapping, product decisions and the Flutter translation map. The export has been translated to Flutter; the handoff records its revision and deviations. For this screen it supersedes the older cart brief below.
+
 ### Cart Best Prompt We Made So Far
 "Build me a premium shopping cart component for a bar/nightlife ordering app.
 

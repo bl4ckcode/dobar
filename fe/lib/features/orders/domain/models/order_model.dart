@@ -1,3 +1,4 @@
+import 'package:barz/core/services/websocket/order_tracking_service.dart';
 import 'package:barz/core/utils/api_date_time.dart';
 
 class OrderItemModel {
@@ -86,6 +87,10 @@ class OrderModel {
     this.estimatedReadyTime,
     this.statusHistory,
   });
+
+  bool get isUnpaid =>
+      const {'pending', 'failed'}.contains(paymentStatus?.toLowerCase()) &&
+      OrderStatus.fromString(status) != OrderStatus.cancelled;
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     return OrderModel(

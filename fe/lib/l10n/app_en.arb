@@ -140,7 +140,7 @@
   "cart_location_hint": "e.g. Near the band",
   "cart_notes_label": "Kitchen / Bar Notes",
   "cart_notes_hint": "Allergies, extra ice...",
-  "cart_coupon_not_connected": "Coupon application logic not connected yet",
+  "cart_coupon_not_connected": "Coupons are not available in the app yet.",
   "cart_spot_not_available": "Spot is not available",
   "@cart_quantity": {
     "placeholders": {
@@ -1699,5 +1699,176 @@
   "home_wireframe_drinks": "Drinks Section",
   "home_wireframe_drinks_subtitle": "Browse our menu",
   "home_wireframe_welcome": "Welcome back!",
-  "home_wireframe_ready": "Ready to order?"
+  "home_wireframe_ready": "Ready to order?",
+  "cart_hub_title": "Cart & orders",
+  "cart_orders_title": "Your orders",
+  "cart_section_title": "Cart",
+  "cart_checkin_at": "You are at {venue}",
+  "@cart_checkin_at": {
+    "placeholders": {
+      "venue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_refresh": "Refresh",
+  "cart_offline": "You are offline. Showing what was saved on this device.",
+  "cart_load_error": "Unable to update your cart.",
+  "cart_price_changed": "An item price has changed. Check the new total.",
+  "cart_item_unavailable_notice": "An item is no longer available.",
+  "cart_item_unavailable": "Unavailable",
+  "cart_item_remove_named": "Remove {item}",
+  "@cart_item_remove_named": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_item_decrease": "Decrease {item}",
+  "@cart_item_decrease": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_item_increase": "Increase {item}",
+  "@cart_item_increase": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_item_removed": "Item removed",
+  "cart_undo": "Undo",
+  "cart_add_more": "Add more items",
+  "cart_coupon": "Coupon",
+  "cart_coupon_hint": "Enter code",
+  "cart_coupon_apply": "Apply",
+  "cart_benefits": "Your benefits",
+  "cart_discount": "Discount",
+  "cart_cashback": "Cashback",
+  "cart_pay": "Proceed to payment",
+  "cart_updating": "Updating...",
+  "cart_summary_toggle": "View order summary",
+  "cart_review_hint": "Review your order before paying",
+  "cart_other_venue": "These items are from {cartVenue}. You are at {checkinVenue}.",
+  "@cart_other_venue": {
+    "placeholders": {
+      "cartVenue": {
+        "type": "String"
+      },
+      "checkinVenue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_other_venue_unnamed": "These items are from another venue. You are at {checkinVenue}.",
+  "@cart_other_venue_unnamed": {
+    "placeholders": {
+      "checkinVenue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_checkin_at_venue": "Check in at {venue}",
+  "@cart_checkin_at_venue": {
+    "placeholders": {
+      "venue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_menu_of": "View menu of {venue}",
+  "@cart_menu_of": {
+    "placeholders": {
+      "venue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_find_bars": "Find bars",
+  "cart_switch_title": "Empty your cart?",
+  "cart_switch_body": "Your cart has {items} from {cartVenue}. To add {item}, from {newVenue}, we will empty your current cart.",
+  "@cart_switch_body": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "cartVenue": {
+        "type": "String"
+      },
+      "item": {
+        "type": "String"
+      },
+      "newVenue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_switch_body_unnamed": "Your cart has {items} from another venue. To add {item}, from {newVenue}, we will empty your current cart.",
+  "@cart_switch_body_unnamed": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "item": {
+        "type": "String"
+      },
+      "newVenue": {
+        "type": "String"
+      }
+    }
+  },
+  "cart_switch_confirm": "Empty and add",
+  "cart_switch_keep": "Keep current cart",
+  "order_track_action": "Track order",
+  "order_live": "Live",
+  "order_auto_refresh": "Automatic updates",
+  "order_unseen_updates": "{count, plural, =1{1 update} other{{count} updates}}",
+  "@order_unseen_updates": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "order_just_now": "just now",
+  "order_minutes_ago": "{minutes} min ago",
+  "@order_minutes_ago": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "order_hours_ago": "{hours} h ago",
+  "@order_hours_ago": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "order_pending_received": "The bar has received your order.",
+  "order_progress_step": "Stage {step} of {total}, {status}",
+  "@order_progress_step": {
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "orders_other_active": "Other ongoing orders",
+  "orders_recent": "Recent orders",
+  "orders_see_all": "View all",
+  "orders_load_error": "Unable to load orders."
 }

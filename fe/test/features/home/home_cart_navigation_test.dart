@@ -1,22 +1,31 @@
 import 'dart:async';
 
+import 'package:barz/core/design/theme/barz_theme.dart';
 import 'package:barz/core/utils/injections.dart';
 import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
 import 'package:barz/features/cart/presentation/pages/cart_page.dart';
+import 'package:barz/features/checkin/domain/models/checkin_model.dart';
 import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
 import 'package:barz/features/checkin/presentation/bloc/checkin_state.dart';
+import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
 import 'package:barz/l10n/app_localizations.dart';
 import 'package:barz/ui/screens/home_wireframe.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:mocktail/mocktail.dart';
 
-class _MockCartBloc extends Mock implements CartBloc {}
+class _MockCartBloc extends Mock implements CartBloc {
+  @override
+  String notes = '';
+}
 
 class _MockCheckinBloc extends Mock implements CheckinBloc {}
+
+class _MockActiveOrders extends Mock implements ActiveOrderCubit {}
 
 void main() {
   testWidgets('Home shortcut reopens the same pending payment after back', (
@@ -39,7 +48,26 @@ void main() {
     CartState state = empty;
     when(() => cart.state).thenAnswer((_) => state);
     when(() => cart.stream).thenAnswer((_) => states.stream);
-    when(() => checkin.state).thenReturn(const CheckinState());
+    GoogleFonts.config.allowRuntimeFetching = false;
+    when(() => checkin.state).thenReturn(
+      CheckinState(
+        activeCheckin: CheckinModel(
+          id: 1,
+          userId: 1,
+          barId: 7,
+          barName: 'Bar',
+          status: CheckinStatus.active,
+          checkedInAt: DateTime.now(),
+          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        ),
+      ),
+    );
+    when(() => checkin.refresh()).thenAnswer((_) async => true);
+    final activeOrders = _MockActiveOrders();
+    when(() => activeOrders.state).thenReturn(const ActiveOrderState());
+    when(() => activeOrders.stream).thenAnswer((_) => const Stream.empty());
+    when(() => activeOrders.refresh()).thenAnswer((_) async {});
+    getItInjector.registerSingleton<ActiveOrderCubit>(activeOrders);
     when(() => checkin.stream).thenAnswer((_) => const Stream.empty());
     getItInjector.registerSingleton<CartBloc>(cart);
     getItInjector.registerSingleton<CheckinBloc>(checkin);
@@ -57,6 +85,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp.router(
+        theme: getBarzLightTheme(),
         routerConfig: router,
         locale: const Locale('en'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,

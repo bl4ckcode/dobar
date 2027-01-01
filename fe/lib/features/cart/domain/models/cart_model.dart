@@ -357,6 +357,36 @@ abstract class CartModel {
       _CartModelImpl.fromJson;
 }
 
+extension CartModelStatus on CartModel {
+  static const _syncError = 'sync_error';
+
+  int? get venueId =>
+      items.map((item) => item.barId).where((id) => id > 0).firstOrNull;
+
+  bool get syncFailed =>
+      validationIssues.any((issue) => issue.severity == _syncError);
+
+  bool get hasItemIssues =>
+      validationIssues.any((issue) => issue.relatedField == 'items');
+
+  bool isUnavailable(CartItemModel item) => validationIssues.any(
+    (issue) =>
+        issue.relatedField == 'items' &&
+        (issue.message == '${item.menuItemName} is currently unavailable' ||
+            issue.message == 'Item ${item.menuItemId} not found in this bar'),
+  );
+
+  CartModel withSyncFailure() => copyWith(
+    validationIssues: [
+      ...validationIssues.where((issue) => issue.severity != _syncError),
+      ValidationIssue(
+        severity: _syncError,
+        message: 'Offline: Unable to reliably sync cart prior to checkout.',
+      ),
+    ],
+  );
+}
+
 class _CartModelImpl implements CartModel {
   @override
   final int id;

@@ -46,6 +46,7 @@ Use [FE/BE contract](../../docs/FE_BE_COMMUNICATION.md) for durable interfaces; 
 - **C11-AC02** — Authorized cashier changes update an already-open customer tracker through events, and reconnect/resume refreshes an authoritative timeline without regressing state.
 - **C11-AC03** — Legacy confirmed/done/delivered representations map compatibly where still received; new UI does not create extra workflow steps.
 - **C11-AC04** — Unknown/unauthorized orders, payment pending/failure, socket loss and terminal states show accurate feedback; elapsed time derives from order timestamps after reload.
+- **C11-AC05** — The active order card in the Cart tab follows the live status feed with polling fallback, opens tracking for that order, and keeps a finished order until it is opened. Unpaid orders are never shown as in progress.
 
 ## Validation scenarios and evidence
 
