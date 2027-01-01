@@ -11,11 +11,16 @@ class VenueNamesCubit extends Cubit<Map<int, String>> {
 
   Future<void> resolve(int barId) async {
     if (state.containsKey(barId) || !_pending.add(barId)) return;
-    final result = await _loadBar(barId);
-    _pending.remove(barId);
-    if (isClosed) return;
-    result.fold((_) {}, (bar) {
-      if (bar.name.isNotEmpty) emit({...state, barId: bar.name});
-    });
+    try {
+      final result = await _loadBar(barId);
+      if (isClosed) return;
+      result.fold((_) {}, (bar) {
+        if (bar.name.isNotEmpty) emit({...state, barId: bar.name});
+      });
+    } catch (_) {
+      // Keep the unnamed venue fallback and allow a later retry.
+    } finally {
+      _pending.remove(barId);
+    }
   }
 }

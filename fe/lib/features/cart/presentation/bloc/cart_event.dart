@@ -11,6 +11,7 @@ sealed class CartEvent with _$CartEvent {
     required String menuItemName,
     required int quantity,
     required double unitPrice,
+    @Default(false) bool restoreOnly,
   }) = AddToCart;
   const factory CartEvent.updateCartItem({
     required int menuItemId,

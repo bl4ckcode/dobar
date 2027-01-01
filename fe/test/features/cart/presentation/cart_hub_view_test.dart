@@ -102,6 +102,45 @@ void main() {
       expect(result.recent.map((e) => e.order.id), [2, 1, 0]);
     });
 
+    test('tracking an older active order does not replace the newest', () {
+      final result = resolve(
+        live: ActiveOrderState(
+          order: orders[2],
+          status: OrderStatus.confirmed,
+          isLive: true,
+        ),
+      );
+      expect(result.hero?.order.id, 5);
+      expect(result.others.single.order.id, 3);
+      expect(result.others.single.isLive, isTrue);
+    });
+
+    test('structured issue identifies only one of two same-named items', () {
+      final first = loadedCart().cart.items.first;
+      final second = CartItemModel(
+        id: first.id,
+        cartId: first.cartId,
+        menuItemId: first.menuItemId + 1,
+        barId: first.barId,
+        menuItemName: first.menuItemName,
+        quantity: first.quantity,
+        unitPrice: first.unitPrice,
+        totalPrice: first.totalPrice,
+      );
+      final cart = loadedCart(items: [first, second]).cart.copyWith(
+        validationIssues: [
+          ValidationIssue.fromJson({
+            'severity': 'warning',
+            'related_field': 'items',
+            'message': '${first.menuItemName} is currently unavailable',
+            'menu_item_id': first.menuItemId,
+          }),
+        ],
+      );
+      expect(cart.isUnavailable(first), isTrue);
+      expect(cart.isUnavailable(second), isFalse);
+    });
+
     test('a finished order leads until it is opened', () {
       final finished = ActiveOrderState(
         order: orders.first,

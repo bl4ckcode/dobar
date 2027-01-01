@@ -200,6 +200,7 @@ void main() {
         menuItemName: 'Chopp Pilsen',
         quantity: 2,
         unitPrice: 12.9,
+        restoreOnly: true,
       ),
     );
     await tester.pumpAndSettle();

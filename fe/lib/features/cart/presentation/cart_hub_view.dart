@@ -139,6 +139,7 @@ HubOrders resolveHubOrders({
   }
 
   TrackedOrder? hero;
+  TrackedOrder? liveEntry;
   if (tracked != null && liveStatus != null && live.showsBadge) {
     final copies = [tracked, ...orders.where((o) => o.id == tracked.id)];
     final paid = copies.any(
@@ -147,7 +148,7 @@ HubOrders resolveHubOrders({
           : !order.isUnpaid,
     );
     if (paid) {
-      hero = TrackedOrder(
+      liveEntry = TrackedOrder(
         tracked,
         status: liveStatus,
         isLive: live.isLive,
@@ -155,9 +156,18 @@ HubOrders resolveHubOrders({
       );
     }
   }
-  final active = visible
-      .where((entry) => entry.order.id != tracked?.id && isActive(entry.order))
+  final candidates = <TrackedOrder>[
+    ...visible.where((entry) => entry.order.id != tracked?.id),
+    ?liveEntry,
+  ]..sort((a, b) => b.order.createdAt.compareTo(a.order.createdAt));
+  final active = candidates
+      .where(
+        (entry) => entry.order.id == tracked?.id
+            ? entry.status.isActive
+            : isActive(entry.order),
+      )
       .toList();
+  if (live.hasUnseenResult) hero = liveEntry;
   if (hero == null && active.isNotEmpty) hero = active.removeAt(0);
   final shown = {
     if (hero != null) hero.order.id,

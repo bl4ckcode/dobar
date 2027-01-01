@@ -187,11 +187,13 @@ class ValidationIssue {
   final String severity;
   final String message;
   final String? relatedField;
+  final int? menuItemId;
 
   ValidationIssue({
     required this.severity,
     required this.message,
     this.relatedField,
+    this.menuItemId,
   });
 
   factory ValidationIssue.fromJson(Map<String, dynamic> json) {
@@ -199,6 +201,7 @@ class ValidationIssue {
       severity: json['severity'] ?? 'info',
       message: json['message'] ?? '',
       relatedField: json['related_field'],
+      menuItemId: json['menu_item_id'] as int?,
     );
   }
 }
@@ -372,8 +375,19 @@ extension CartModelStatus on CartModel {
   bool isUnavailable(CartItemModel item) => validationIssues.any(
     (issue) =>
         issue.relatedField == 'items' &&
-        (issue.message == '${item.menuItemName} is currently unavailable' ||
-            issue.message == 'Item ${item.menuItemId} not found in this bar'),
+        (issue.menuItemId != null
+            ? issue.menuItemId == item.menuItemId
+            : issue.message ==
+                      'Item ${item.menuItemId} not found in this bar' ||
+                  (issue.message ==
+                          '${item.menuItemName} is currently unavailable' &&
+                      items
+                              .where(
+                                (other) =>
+                                    other.menuItemName == item.menuItemName,
+                              )
+                              .length ==
+                          1)),
   );
 
   CartModel withSyncFailure() => copyWith(

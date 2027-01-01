@@ -154,6 +154,7 @@ class CartValidationIssue(BaseModel):
     severity: str  # "error", "warning"
     message: str
     related_field: Optional[str] = None
+    menu_item_id: Optional[int] = None
 
 class LocationStatus(BaseModel):
     valid: bool

@@ -218,6 +218,14 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   }
 
   void _onAddToCart(AddToCart event, Emitter<CartState> emit) {
+    final existing = state;
+    if (event.restoreOnly &&
+        existing is CartLoaded &&
+        existing.cart.items.isNotEmpty &&
+        (existing.cart.venueId ?? existing.barId) != event.barId) {
+      return;
+    }
+    if (state is CheckoutSuccess) notes = '';
     CartLoaded currentState;
 
     if (state is CartLoaded) {

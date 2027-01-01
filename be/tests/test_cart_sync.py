@@ -1,6 +1,28 @@
 import pytest
+from unittest.mock import AsyncMock
 from app.bars_and_restaurants.schemas.cart import CartSyncRequest
 from app.bars_and_restaurants.services.cart_service import CartService
+
+@pytest.mark.asyncio
+async def test_item_issues_identify_the_unavailable_menu_item(monkeypatch):
+    from app.bars_and_restaurants.services import cart_service, pro_coupon_service
+    from app.bars_and_restaurants.schemas.cart import LocationStatus
+
+    monkeypatch.setattr(CartService, "get_menu_item_details", AsyncMock(return_value={"menu_id": 1}))
+    monkeypatch.setattr(CartService, "get_menu_items_from_cache", AsyncMock(return_value={
+        1: {"name": "Beer", "price": 10, "available": True},
+        2: {"name": "Beer", "price": 10, "available": False},
+    }))
+    monkeypatch.setattr(cart_service.database, "fetch_one", AsyncMock(side_effect=[{"bar_id": 7}, None]))
+    monkeypatch.setattr(CartService, "validate_location", AsyncMock(return_value=LocationStatus(valid=True)))
+    monkeypatch.setattr(pro_coupon_service, "validate_and_partition_promotions", AsyncMock(return_value={
+        "validation_issues": [], "discount_amount": 0, "cashback_amount": 0, "accepted_promotion_ids": [],
+    }))
+    monkeypatch.setattr(pro_coupon_service, "get_allowance", AsyncMock(return_value={}))
+    response = await CartService.sync_cart(1, CartSyncRequest(items=[
+        {"menu_item_id": 1, "quantity": 1}, {"menu_item_id": 2, "quantity": 1},
+    ]))
+    assert [issue.menu_item_id for issue in response.validation_issues] == [2]
 
 @pytest.mark.asyncio
 async def test_cart_sync_empty():

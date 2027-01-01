@@ -188,6 +188,7 @@ class _CartPageState extends State<CartPage> {
   }
 
   void _onCart(CartState state) {
+    if (_notes.text != _cart.notes) _notes.text = _cart.notes;
     final checkin = _activeCheckin;
     if (state is CheckoutSuccess) {
       _prices = const {};
@@ -242,7 +243,7 @@ class _CartPageState extends State<CartPage> {
         _loadedOrders = {
           for (final order in state.paginatedOrders.orders) order.id: order,
         }.values.toList();
-        _ordersFailed = false;
+        _ordersFailed = state.fetchMoreFailed;
       } else if (state is OrderError) {
         _ordersFailed = true;
       }
@@ -255,6 +256,7 @@ class _CartPageState extends State<CartPage> {
     if (state is! OrdersLoaded ||
         state.hasReachedMax ||
         state.isFetchingMore ||
+        state.fetchMoreFailed ||
         state.paginatedOrders.orders.length == _pagedFrom ||
         _hubOrders().recent.length >= HubOrders.recentLimit) {
       return;
@@ -326,15 +328,24 @@ class _CartPageState extends State<CartPage> {
       l10n.cart_item_removed,
       aboveBar: keepsBar,
       actionLabel: l10n.cart_undo,
-      onAction: () => _cart.add(
-        AddToCart(
-          menuItemId: item.menuItemId,
-          barId: venue,
-          menuItemName: item.menuItemName,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-        ),
-      ),
+      onAction: () {
+        final current = _cart.state;
+        if (current is CartLoaded &&
+            current.cart.items.isNotEmpty &&
+            (current.cart.venueId ?? current.barId) != venue) {
+          return;
+        }
+        _cart.add(
+          AddToCart(
+            menuItemId: item.menuItemId,
+            barId: venue,
+            menuItemName: item.menuItemName,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            restoreOnly: true,
+          ),
+        );
+      },
     );
   }
 
@@ -612,10 +623,11 @@ class _CartPageState extends State<CartPage> {
     final ordersSettled =
         _loadedOrders != null &&
         !(ordersState is OrdersLoaded && ordersState.isFetchingMore);
-    final ordersFailed = _ordersFailed && _loadedOrders == null;
+    final ordersFailed = _ordersFailed;
     final nothing =
         _isHub &&
         ordersSettled &&
+        !ordersFailed &&
         orders.isEmpty &&
         (panel is CartPanelHidden || panel is CartPanelEmpty);
 
@@ -665,8 +677,8 @@ class _CartPageState extends State<CartPage> {
               ? _openCheckin
               : () => AppRoute.pushBar(context, checkin.barId),
           onFindBars: _findBars,
-        )
-      else if (_isHub && ordersFailed)
+        ),
+      if (_isHub && ordersFailed)
         HubNotice(
           message: l10n.orders_load_error,
           isError: true,
@@ -674,14 +686,14 @@ class _CartPageState extends State<CartPage> {
             setState(() => _ordersFailed = false);
             _reloadOrders();
           },
-        )
-      else if (_isHub && orders.recent.isNotEmpty)
+        ),
+      if (_isHub && orders.recent.isNotEmpty)
         RecentOrdersSection(
           orders: orders.recent,
           onOpen: _openOrder,
           onSeeAll: () => AppRoute.orders.push<void>(context),
         )
-      else if (_isHub && !ordersSettled)
+      else if (_isHub && !ordersSettled && !ordersFailed)
         const HubSkeleton(leadingHeight: 150),
     ];
   }
