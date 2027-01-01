@@ -71,6 +71,7 @@ void main() {
   late ActiveOrderCubit activeOrders;
   late List<FakeStatusSource> sources;
   late String serverStatus;
+  late GoRouter router;
 
   setUp(() {
     usecase = MockOrderUsecase();
@@ -117,7 +118,7 @@ void main() {
     when(() => checkin.close()).thenAnswer((_) async {});
 
     // Checkout opens tracking with context.go: nothing to pop.
-    final router = GoRouter(
+    router = GoRouter(
       initialLocation: '/order/1390',
       routes: [
         GoRoute(
@@ -198,6 +199,29 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await activeOrders.reset(); // app-wide cubit outlives the page
+  });
+
+  testWidgets('updates on a covered page stay unseen until it returns', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    router.push('/');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    serverStatus = 'ready';
+    sources.single.push(1390, OrderStatus.ready);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(activeOrders.state.unseenUpdates, 1);
+
+    router.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(activeOrders.state.unseenUpdates, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await activeOrders.reset();
   });
 
   testWidgets('back goes home when there is nothing to pop', (tester) async {

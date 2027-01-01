@@ -37,6 +37,10 @@ class ActiveOrderState extends Equatable {
   bool get showsBadge =>
       hasActiveOrder || (order != null && status != null && unseenUpdates > 0);
 
+  /// True while a finished order still has updates the customer has not seen.
+  bool get hasUnseenResult =>
+      (status?.isTerminal ?? false) && unseenUpdates > 0;
+
   ActiveOrderState copyWith({
     OrderModel? order,
     OrderStatus? status,
@@ -107,6 +111,12 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
     final result = await orderUsecase.getMyOrders(limit: 10);
     if (isClosed || generation != _generation) return;
     result.fold((_) {}, (page) {
+      // The list may be the first to report that the tracked order finished.
+      for (final order in page.orders) {
+        if (order.id == state.order?.id) trackOrder(order);
+      }
+      // Keep that result on the badge until it is seen (see [markSeen]).
+      if (state.hasUnseenResult) return;
       OrderModel? active;
       for (final order in page.orders) {
         if (isActiveOrder(order)) {
@@ -140,7 +150,10 @@ class ActiveOrderCubit extends Cubit<ActiveOrderState> {
 
   void markSeen(int orderId) {
     if (isClosed || state.order?.id != orderId) return;
+    final releasesResult = state.hasUnseenResult;
     emit(state.copyWith(unseenUpdates: 0));
+    // Another order may have been waiting behind the finished one.
+    if (releasesResult) unawaited(refresh());
   }
 
   /// Forgets the active order (e.g. on logout).

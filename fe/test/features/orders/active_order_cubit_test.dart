@@ -271,6 +271,29 @@ void main() {
     expect(cubit.state.order, isNull);
   });
 
+  test('a finished order yields to an older one only once seen', () async {
+    when(() => usecase.getMyOrders(limit: 10)).thenAnswer(
+      (_) async => Right(
+        page([
+          order(id: 1390, status: 'completed'),
+          order(id: 1389, status: 'preparing'),
+        ]),
+      ),
+    );
+    cubit.trackOrder(order(status: 'preparing'));
+    await pumpEventQueue();
+
+    // The list, not the socket, is first to report the delivery.
+    await cubit.refresh();
+    expect(cubit.state.order?.id, 1390);
+    expect(cubit.state.status, OrderStatus.completed);
+    expect(cubit.state.unseenUpdates, 1);
+
+    cubit.markSeen(1390);
+    await pumpEventQueue();
+    expect(cubit.state.order?.id, 1389);
+  });
+
   test('refresh failures keep the current state', () async {
     cubit.trackOrder(order());
     await pumpEventQueue();

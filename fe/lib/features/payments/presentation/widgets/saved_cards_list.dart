@@ -19,6 +19,50 @@ class SavedCardsList extends StatelessWidget {
     required this.isDark,
   });
 
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.payment_saved_cards,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: isDark ? textOnDark : textPrimary,
+            ),
+          ),
+          for (final card in cards) ...[
+            const SizedBox(height: 12),
+            _SavedCardRow(
+              card: card,
+              isSelected: card.id == selectedCardId,
+              onTap: () => onSelectCard(card.id),
+            ),
+          ],
+          const SizedBox(height: 12),
+          _AddCardRow(isDark: isDark, onTap: onAddCard),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedCardRow extends StatelessWidget {
+  final SavedCard card;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _SavedCardRow({
+    required this.card,
+    required this.isSelected,
+    required this.onTap,
+  });
+
   Color _getBrandColor(CardBrand brand) {
     switch (brand) {
       case CardBrand.visa:
@@ -49,38 +93,11 @@ class SavedCardsList extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l10n.payment_saved_cards,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: isDark ? textOnDark : textPrimary,
-            ),
-          ),
-          for (final card in cards) ...[
-            const SizedBox(height: 12),
-            _buildCard(card, l10n),
-          ],
-          const SizedBox(height: 12),
-          _buildAddCard(l10n),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCard(SavedCard card, AppLocalizations l10n) {
-    final isSelected = card.id == selectedCardId;
-
     return Semantics(
       button: true,
       selected: isSelected,
       child: GestureDetector(
-        onTap: () => onSelectCard(card.id),
+        onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(16),
@@ -170,12 +187,22 @@ class SavedCardsList extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildAddCard(AppLocalizations l10n) {
+class _AddCardRow extends StatelessWidget {
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _AddCardRow({required this.isDark, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
     return Semantics(
       button: true,
       child: GestureDetector(
-        onTap: onAddCard,
+        onTap: onTap,
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(

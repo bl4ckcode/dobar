@@ -31,6 +31,10 @@ class ActiveOrderHost extends StatefulWidget {
 class _ActiveOrderHostState extends State<ActiveOrderHost> {
   late final AppLifecycleListener _lifecycle;
 
+  /// Order that changed while the cart was loading: that load may return the
+  /// checkout as it was before the change.
+  int? _changedWhileLoading;
+
   @override
   void initState() {
     super.initState();
@@ -60,7 +64,20 @@ class _ActiveOrderHostState extends State<ActiveOrderHost> {
 
   void _syncCart(ActiveOrderState state) {
     final cart = widget.cartBloc.state;
-    if (cart is CheckoutSuccess && cart.result.orderId == state.order?.id) {
+    if (cart is CartLoaded && cart.isLoading) {
+      _changedWhileLoading = state.order?.id;
+    } else if (cart is CheckoutSuccess &&
+        cart.result.orderId == state.order?.id) {
+      widget.cartBloc.add(const LoadCart());
+    }
+  }
+
+  /// Reloads once when the load that overlapped an order change settles.
+  void _onCart(CartState cart) {
+    if (cart is CartLoaded && cart.isLoading) return;
+    final changed = _changedWhileLoading;
+    _changedWhileLoading = null;
+    if (cart is CheckoutSuccess && cart.result.orderId == changed) {
       widget.cartBloc.add(const LoadCart());
     }
   }
@@ -79,6 +96,10 @@ class _ActiveOrderHostState extends State<ActiveOrderHost> {
           listenWhen: (prev, curr) =>
               prev.order?.id != curr.order?.id || prev.status != curr.status,
           listener: (_, state) => _syncCart(state),
+        ),
+        BlocListener<CartBloc, CartState>(
+          bloc: widget.cartBloc,
+          listener: (_, state) => _onCart(state),
         ),
       ],
       child: widget.child,
