@@ -727,6 +727,7 @@
   "plan_credits_summary": "{featuredHours}h em destaque · {searchClicks} cliques na busca · {mapHours}h no mapa · {boostImpressions} impressões de impulso",
   "business_status_completed": "Concluído",
   "business_status_live": "AO VIVO",
+  "business_status_reconnecting": "RECONECTANDO",
   "menu_reader_title": "Leitor de Cardápio IA",
   "menu_reader_error_extract": "Falha ao extrair o cardápio",
   "menu_reader_analyzing": "Analisando seu cardápio...",

@@ -703,6 +703,7 @@
   "plan_credits_summary": "{featuredHours}h destacadas · {searchClicks} clics de búsqueda · {mapHours}h en mapa · {boostImpressions} impresiones de impulso",
   "business_status_completed": "Completado",
   "business_status_live": "EN VIVO",
+  "business_status_reconnecting": "RECONECTANDO",
   "menu_reader_title": "Lector de Menú IA",
   "menu_reader_error_extract": "Error al extraer el menú",
   "menu_reader_analyzing": "Analizando su menú...",

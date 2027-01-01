@@ -143,35 +143,40 @@ class _CashierPageState extends State<CashierPage>
                         onPressed: () => setState(() => _soundOn = !_soundOn),
                       ),
                       const SizedBox(width: 8),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnimatedBuilder(
-                            animation: _pulseAnimation,
-                            builder: (context, child) => Opacity(
-                              opacity: _pulseAnimation.value,
-                              child: child,
-                            ),
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Colors.green,
-                                shape: BoxShape.circle,
+                      ValueListenableBuilder<bool>(
+                        valueListenable: _liveOrdersBloc!.isLive,
+                        builder: (context, live, _) => Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedBuilder(
+                              animation: _pulseAnimation,
+                              builder: (context, child) => Opacity(
+                                opacity: _pulseAnimation.value,
+                                child: child,
+                              ),
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: live ? Colors.green : Colors.orange,
+                                  shape: BoxShape.circle,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            l10n.business_status_live,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: mutedColor,
-                              fontFamily: 'JetBrains Mono',
+                            const SizedBox(width: 8),
+                            Text(
+                              live
+                                  ? l10n.business_status_live
+                                  : l10n.business_status_reconnecting,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: mutedColor,
+                                fontFamily: 'JetBrains Mono',
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       const SizedBox(width: 8),
                       IconButton(
