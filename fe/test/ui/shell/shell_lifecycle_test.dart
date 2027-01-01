@@ -1,8 +1,12 @@
 import 'package:barz/core/design/design_system.dart';
 import 'package:barz/core/session/shell_session.dart';
 import 'package:barz/core/utils/injections.dart';
+import 'package:barz/features/cart/domain/models/cart_model.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_state.dart';
+import 'package:barz/features/checkin/domain/models/checkin_model.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_bloc.dart';
+import 'package:barz/features/checkin/presentation/bloc/checkin_state.dart';
 import 'package:barz/features/location/presentation/bloc/location_cubit.dart';
 import 'package:barz/features/location/presentation/bloc/location_state.dart';
 import 'package:barz/ui/shell/wireframe_shell.dart';
@@ -12,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockCart extends Mock implements CartBloc {}
+
+class _MockCheckin extends Mock implements CheckinBloc {}
 
 class _MockLocation extends Mock implements LocationCubit {}
 
@@ -46,6 +52,8 @@ class _ProbeState extends State<_Probe> {
 void main() {
   late List<String> log;
   late ShellSession session;
+  late CartState cartState;
+  late CheckinState checkinState;
 
   setUp(() async {
     log = [];
@@ -53,10 +61,18 @@ void main() {
     await getItInjector.reset();
     getItInjector.registerSingleton<ShellSession>(session);
     final cart = _MockCart();
-    when(() => cart.state).thenReturn(const CartState.initial());
+    cartState = const CartState.initial();
+    checkinState = const CheckinState();
+    when(() => cart.state).thenAnswer((_) => cartState);
     when(() => cart.stream).thenAnswer((_) => const Stream<CartState>.empty());
     when(() => cart.close()).thenAnswer((_) async {});
     getItInjector.registerSingleton<CartBloc>(cart);
+    final checkin = _MockCheckin();
+    when(() => checkin.state).thenAnswer((_) => checkinState);
+    when(
+      () => checkin.stream,
+    ).thenAnswer((_) => const Stream<CheckinState>.empty());
+    getItInjector.registerSingleton<CheckinBloc>(checkin);
   });
   tearDown(() => getItInjector.reset());
 
@@ -77,6 +93,7 @@ void main() {
             tabBuilders: {
               0: (_) => _Probe('home', log),
               1: (_) => _Probe('find', log),
+              2: (_) => _Probe('cart', log),
               3: (_) => _Probe('profile', log),
             },
           ),
@@ -135,6 +152,61 @@ void main() {
         .position
         .pixels;
     expect(pos, session.scrollOffsets[0]);
+    await done(tester);
+  });
+
+  final savedCart = CartState.loaded(
+    barId: 7,
+    cart: CartModel(
+      id: 1,
+      userId: 1,
+      items: [
+        CartItemModel(
+          id: 1,
+          cartId: 1,
+          menuItemId: 1,
+          barId: 7,
+          menuItemName: 'Water',
+          quantity: 1,
+          unitPrice: 5,
+          totalPrice: 5,
+        ),
+      ],
+      totalItems: 1,
+      subtotal: 5,
+      createdAt: DateTime(2027),
+      updatedAt: DateTime(2027),
+    ),
+  );
+
+  testWidgets('Cart tab opens without a check-in and hides its badge', (
+    tester,
+  ) async {
+    cartState = savedCart;
+    await pumpShell(tester);
+    expect(find.text('1'), findsNothing);
+    await tester.tap(find.byIcon(Icons.shopping_cart_outlined));
+    await tester.pump();
+    await tester.pump();
+    expect(log, contains('init:cart'));
+    await done(tester);
+  });
+
+  testWidgets('Cart badge counts items while checked in', (tester) async {
+    cartState = savedCart;
+    checkinState = CheckinState(
+      activeCheckin: CheckinModel(
+        id: 1,
+        userId: 1,
+        barId: 7,
+        barName: 'Bar',
+        status: CheckinStatus.active,
+        checkedInAt: DateTime.now(),
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      ),
+    );
+    await pumpShell(tester);
+    expect(find.text('1'), findsOneWidget);
     await done(tester);
   });
 }

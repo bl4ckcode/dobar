@@ -42,6 +42,7 @@ import 'package:barz/features/orders/presentation/pages/order_tracking_page.dart
 import 'package:barz/features/orders/presentation/pages/order_detail_page.dart';
 import 'package:barz/features/orders/presentation/pages/orders_page.dart';
 import 'package:barz/features/checkin/presentation/pages/checkin_page.dart';
+import 'package:barz/features/cart/presentation/cart_hub_view.dart';
 import 'package:barz/features/cart/presentation/pages/cart_page.dart';
 import 'package:barz/features/cart/presentation/bloc/cart_bloc.dart';
 import 'package:barz/features/payments/presentation/pages/checkout_page.dart';
@@ -427,7 +428,7 @@ final appRouter = GoRouter(
         final barId = state.extra as int?;
         return BlocProvider.value(
           value: getItInjector<SessionBloc>(),
-          child: CartPage(barId: barId),
+          child: CartPage(mode: CartPageMode.focused, barId: barId),
         );
       },
     ),

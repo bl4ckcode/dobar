@@ -178,7 +178,8 @@ class CartService:
                 validation_issues.append(CartValidationIssue(
                     severity="error", 
                     message=f"Item {item_req.menu_item_id} not found in this bar",
-                    related_field="items"
+                    related_field="items",
+                    menu_item_id=item_req.menu_item_id
                 ))
                 continue
                 
@@ -186,7 +187,8 @@ class CartService:
                 validation_issues.append(CartValidationIssue(
                     severity="warning", 
                     message=f"{cached_item['name']} is currently unavailable",
-                    related_field="items"
+                    related_field="items",
+                    menu_item_id=item_req.menu_item_id
                 ))
                 # We still calculate it but warn? Or skip?
                 # Usually we warn and maybe not include in total or mark as inactive.

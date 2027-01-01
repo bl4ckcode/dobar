@@ -16,27 +16,36 @@ class OrdersLoaded extends OrderState {
   final PaginatedOrders paginatedOrders;
   final bool hasReachedMax;
   final bool isFetchingMore;
+  final bool fetchMoreFailed;
 
   const OrdersLoaded({
     required this.paginatedOrders,
     this.hasReachedMax = false,
     this.isFetchingMore = false,
+    this.fetchMoreFailed = false,
   });
 
   OrdersLoaded copyWith({
     PaginatedOrders? paginatedOrders,
     bool? hasReachedMax,
     bool? isFetchingMore,
+    bool? fetchMoreFailed,
   }) {
     return OrdersLoaded(
       paginatedOrders: paginatedOrders ?? this.paginatedOrders,
       hasReachedMax: hasReachedMax ?? this.hasReachedMax,
       isFetchingMore: isFetchingMore ?? this.isFetchingMore,
+      fetchMoreFailed: fetchMoreFailed ?? this.fetchMoreFailed,
     );
   }
 
   @override
-  List<Object?> get props => [paginatedOrders, hasReachedMax, isFetchingMore];
+  List<Object?> get props => [
+    paginatedOrders,
+    hasReachedMax,
+    isFetchingMore,
+    fetchMoreFailed,
+  ];
 }
 
 class OrderLoaded extends OrderState {

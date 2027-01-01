@@ -40,7 +40,7 @@ class OrderBloc extends Bloc<OrderEvent, OrderState> {
     final currentState = state as OrdersLoaded;
     if (currentState.hasReachedMax || currentState.isFetchingMore) return;
 
-    emit(currentState.copyWith(isFetchingMore: true));
+    emit(currentState.copyWith(isFetchingMore: true, fetchMoreFailed: false));
 
     final result = await orderUsecase.getMyOrders(
       cursor: currentState.paginatedOrders.nextCursor,
@@ -48,7 +48,9 @@ class OrderBloc extends Bloc<OrderEvent, OrderState> {
     );
 
     result.fold(
-      (failure) => emit(currentState.copyWith(isFetchingMore: false)),
+      (failure) => emit(
+        currentState.copyWith(isFetchingMore: false, fetchMoreFailed: true),
+      ),
       (paginatedOrders) {
         final allOrders = List<OrderModel>.from(
           currentState.paginatedOrders.orders,

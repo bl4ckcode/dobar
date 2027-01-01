@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:barz/core/network/error/failures.dart';
 import 'package:barz/features/bars/domain/repositories/abstract_bar_repository.dart';
 import 'package:barz/features/cart/domain/models/cart_model.dart';
@@ -19,6 +21,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   final AbstractBarRepository barRepository;
   CartSyncRequest? _lastSyncRequest;
   CheckoutResult? pendingCheckout;
+  String notes = '';
   int _resetGeneration = 0;
 
   CartBloc({required this.cartUsecase, required this.barRepository})
@@ -48,6 +51,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
 
   Future<void> _onLoadCart(LoadCart event, Emitter<CartState> emit) async {
     final barId =
+        (state is CartLoaded ? (state as CartLoaded).cart.venueId : null) ??
         event.barId ??
         (state is CartLoaded ? (state as CartLoaded).barId : null);
 
@@ -125,15 +129,26 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       final base = settleable();
       if (base == null) return;
       result.fold(
-        (failure) => emit(base.copyWith(isLoading: false, barId: barId)),
+        (failure) => emit(
+          base.copyWith(
+            isLoading: false,
+            barId: barId,
+            cart: base.cart.withSyncFailure(),
+          ),
+        ),
         (serverCart) {
-          final resolvedBarId = barId ?? serverCart.items.firstOrNull?.barId;
+          final resolvedBarId = serverCart.venueId ?? barId;
           // Keep metadata that arrived while loading, unless it belongs to
           // another venue.
           final sameVenue = base.barId == resolvedBarId;
           emit(
             CartLoaded(
-              cart: serverCart,
+              cart: serverCart.copyWith(
+                items: [
+                  for (final item in serverCart.items)
+                    item.barId > 0 ? item : item.copyWith(barId: resolvedBarId),
+                ],
+              ),
               barId: resolvedBarId,
               locationConfig: sameVenue ? base.locationConfig : null,
               activePromotions: sameVenue ? base.activePromotions : const [],
@@ -146,7 +161,13 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     } catch (e) {
       final base = settleable();
       if (base == null) return;
-      emit(base.copyWith(isLoading: false, barId: barId));
+      emit(
+        base.copyWith(
+          isLoading: false,
+          barId: barId,
+          cart: base.cart.withSyncFailure(),
+        ),
+      );
     }
   }
 
@@ -171,8 +192,14 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       final promotionsResult =
           results[1] as Either<Failure, List<legacy_models.Promotion>>;
 
-      LocationConfig? locationConfig = currentState.locationConfig;
-      List<legacy_models.Promotion> promotions = currentState.activePromotions;
+      final latest = state;
+      if (latest is! CartLoaded ||
+          (latest.barId != null && latest.barId != event.barId)) {
+        return;
+      }
+
+      LocationConfig? locationConfig = latest.locationConfig;
+      List<legacy_models.Promotion> promotions = latest.activePromotions;
 
       locationResult.fold(
         (failure) => null,
@@ -182,7 +209,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       promotionsResult.fold((failure) => null, (promos) => promotions = promos);
 
       emit(
-        currentState.copyWith(
+        latest.copyWith(
           locationConfig: locationConfig,
           activePromotions: promotions,
         ),
@@ -191,6 +218,14 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   }
 
   void _onAddToCart(AddToCart event, Emitter<CartState> emit) {
+    final existing = state;
+    if (event.restoreOnly &&
+        existing is CartLoaded &&
+        existing.cart.items.isNotEmpty &&
+        (existing.cart.venueId ?? existing.barId) != event.barId) {
+      return;
+    }
+    if (state is CheckoutSuccess) notes = '';
     CartLoaded currentState;
 
     if (state is CartLoaded) {
@@ -209,14 +244,25 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       );
     }
 
-    final switchedBar =
-        currentState.barId != null &&
-        currentState.barId != event.barId &&
-        currentState.cart.items.isNotEmpty;
+    final currentVenue = currentState.cart.venueId ?? currentState.barId;
+    if (currentVenue != null && currentVenue != event.barId) {
+      notes = '';
+      currentState = CartLoaded(
+        cart: CartModel(
+          id: currentState.cart.id,
+          userId: currentState.cart.userId,
+          items: [],
+          totalItems: 0,
+          subtotal: 0,
+          createdAt: currentState.cart.createdAt,
+          updatedAt: DateTime.now(),
+        ),
+        barId: event.barId,
+        version: currentState.version,
+      );
+    }
 
-    final baseItems = switchedBar
-        ? <CartItemModel>[]
-        : List<CartItemModel>.from(currentState.cart.items);
+    final baseItems = List<CartItemModel>.from(currentState.cart.items);
 
     final existingIndex = baseItems.indexWhere(
       (item) => item.menuItemId == event.menuItemId,
@@ -268,6 +314,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       currentState.copyWith(
         cart: updatedCart,
         barId: event.barId,
+        isLoading: true,
         lastSyncTimestamp: newTimestamp,
         version: currentState.version + 1,
       ),
@@ -316,6 +363,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
       emit(
         currentState.copyWith(
           cart: updatedCart,
+          isLoading: true,
           lastSyncTimestamp: newTimestamp,
           version: currentState.version + 1,
         ),
@@ -350,6 +398,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     emit(
       currentState.copyWith(
         cart: updatedCart,
+        isLoading: updatedCart.items.isNotEmpty,
         lastSyncTimestamp: newTimestamp,
         version: currentState.version + 1,
       ),
@@ -396,6 +445,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
     emit(
       currentState.copyWith(
         cart: updatedCart,
+        isLoading: updatedCart.items.isNotEmpty,
         lastSyncTimestamp: newTimestamp,
         version: currentState.version + 1,
       ),
@@ -442,10 +492,16 @@ class CartBloc extends Bloc<CartEvent, CartState> {
         activePromotionIds: currentState.selectedPromotionIds,
       );
 
-      if (_lastSyncRequest == request) {
+      if (!event.force && _lastSyncRequest == request) {
+        if (currentState.isLoading) {
+          emit(currentState.copyWith(isLoading: false));
+        }
         return;
       }
-      _lastSyncRequest = request;
+      _lastSyncRequest = null;
+      if (event.force && !currentState.isLoading) {
+        emit(currentState.copyWith(isLoading: true));
+      }
 
       final result = await cartUsecase.syncCart(request);
 
@@ -453,22 +509,8 @@ class CartBloc extends Bloc<CartEvent, CartState> {
         (failure) {
           if (state is CartLoaded) {
             final st = state as CartLoaded;
-            final updatedIssues = st.cart.validationIssues
-                .where((i) => i.severity != 'sync_error')
-                .toList();
-            updatedIssues.add(
-              ValidationIssue(
-                severity: 'sync_error',
-                message:
-                    'Offline: Unable to reliably sync cart prior to checkout.',
-              ),
-            );
-
             emit(
-              st.copyWith(
-                isLoading: false,
-                cart: st.cart.copyWith(validationIssues: updatedIssues),
-              ),
+              st.copyWith(isLoading: false, cart: st.cart.withSyncFailure()),
             );
           }
         },
@@ -480,6 +522,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
             return;
           }
 
+          _lastSyncRequest = request;
           final localItems = latestState.cart.items;
           final mergedItems = localItems.map((local) {
             final serverItem = serverCart.items.firstWhereOrNull(
@@ -519,6 +562,7 @@ class CartBloc extends Bloc<CartEvent, CartState> {
                 .where((i) => i.severity != 'sync_error')
                 .toList(),
             appliedBundles: serverCart.appliedBundles,
+            cashbackEarned: serverCart.cashbackEarned,
           );
           emit(latestState.copyWith(cart: mergedCart, isLoading: false));
         },
@@ -535,11 +579,45 @@ class CartBloc extends Bloc<CartEvent, CartState> {
   void _onResetCart(ResetCart event, Emitter<CartState> emit) {
     _resetGeneration++;
     pendingCheckout = null;
+    notes = '';
     _lastSyncRequest = null;
     emit(const CartState.initial());
   }
 
+  Future<CartState?> resolveFor(int barId) async {
+    bool settled(CartState value) => switch (value) {
+      CartLoaded(:final cart, :final isLoading) =>
+        cart.items.isNotEmpty || (!isLoading && !cart.syncFailed),
+      CheckoutSuccess(:final result) => result.barId == barId,
+      _ => false,
+    };
+    bool finished(CartState value) => switch (value) {
+      CartLoaded(:final cart, :final isLoading) =>
+        cart.items.isNotEmpty || !isLoading,
+      CheckoutSuccess() => true,
+      _ => false,
+    };
+
+    try {
+      for (var attempt = 0; attempt < 2 && !settled(state); attempt++) {
+        final current = state;
+        final next = stream.firstWhere(finished);
+        final inFlight =
+            current is CartLoading ||
+            (current is CartLoaded && current.isLoading);
+        if (!inFlight) add(LoadCart(barId: barId));
+        await next.timeout(const Duration(seconds: 20));
+      }
+      return settled(state) ? state : null;
+    } on TimeoutException {
+      return null;
+    } on StateError {
+      return null;
+    }
+  }
+
   Future<void> _onClearCart(ClearCart event, Emitter<CartState> emit) async {
+    notes = '';
     CartLoaded currentState;
 
     if (state is CartLoaded) {

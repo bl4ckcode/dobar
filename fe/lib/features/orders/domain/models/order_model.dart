@@ -1,3 +1,4 @@
+import 'package:barz/core/services/websocket/order_tracking_service.dart';
 import 'package:barz/core/utils/api_date_time.dart';
 
 class OrderItemModel {
@@ -87,6 +88,10 @@ class OrderModel {
     this.statusHistory,
   });
 
+  bool get isUnpaid =>
+      const {'pending', 'failed'}.contains(paymentStatus?.toLowerCase()) &&
+      OrderStatus.fromString(status) != OrderStatus.cancelled;
+
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     return OrderModel(
       id: json['id'],
@@ -105,7 +110,11 @@ class OrderModel {
       totalPrice: (json['total_price'] as num?)?.toDouble() ?? 0.0,
       items:
           (json['items'] as List<dynamic>?)
-              ?.map((e) => OrderItemModel.fromJson(e))
+              ?.map(
+                (e) => OrderItemModel.fromJson(
+                  Map<String, dynamic>.from(e as Map),
+                ),
+              )
               .toList() ??
           [],
       createdAt: parseApiDateTime(json['created_at']),

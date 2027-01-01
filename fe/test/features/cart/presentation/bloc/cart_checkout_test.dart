@@ -355,4 +355,127 @@ void main() {
       verifyNever(() => mockCartUsecase.syncCart(any()));
     });
   }
+
+  group('venue', () {
+    CartModel savedAt(int barId) => tCartModel.copyWith(
+      items: [
+        CartItemModel(
+          id: 1,
+          cartId: 1,
+          menuItemId: 1,
+          barId: barId,
+          menuItemName: 'Chopp',
+          quantity: 2,
+          unitPrice: 10,
+          totalPrice: 20,
+        ),
+      ],
+      subtotal: 20,
+      discount: 5,
+      total: 15,
+    );
+
+    Future<CartLoaded> settled() async =>
+        await cartBloc.stream.firstWhere((s) => s is CartLoaded && !s.isLoading)
+            as CartLoaded;
+
+    setUp(() {
+      when(
+        () => mockCartUsecase.getPendingCheckout(),
+      ).thenAnswer((_) async => const Right(null));
+      when(
+        () => mockCartUsecase.getCart(),
+      ).thenAnswer((_) async => Right(savedAt(7)));
+    });
+
+    test('opening the cart elsewhere keeps the venue of its items', () async {
+      cartBloc.add(const LoadCart(barId: 9));
+      expect((await settled()).barId, 7);
+      cartBloc.add(const LoadCart(barId: 9));
+      await Future<void>.delayed(Duration.zero);
+      expect((cartBloc.state as CartLoaded).barId, 7);
+    });
+
+    test(
+      'switching venue drops items, discount, promotions and notes',
+      () async {
+        when(
+          () => mockCartUsecase.syncCart(any()),
+        ).thenAnswer((_) async => Right(savedAt(7)));
+        cartBloc.add(const LoadCart());
+        await settled();
+        cartBloc
+          ..notes = 'sem gelo'
+          ..add(const UpdateActivePromotions(activePromotionIds: ['1']))
+          ..add(
+            const AddToCart(
+              menuItemId: 3,
+              barId: 9,
+              menuItemName: 'Gin',
+              quantity: 1,
+              unitPrice: 30,
+            ),
+          );
+        await Future<void>.delayed(Duration.zero);
+        final state = cartBloc.state as CartLoaded;
+        expect(state.barId, 9);
+        expect(state.cart.items.single.menuItemId, 3);
+        expect(state.cart.total, 30);
+        expect(state.selectedPromotionIds, isEmpty);
+        expect(cartBloc.notes, isEmpty);
+      },
+    );
+
+    test('a failed load is reported and resolveFor retries it', () async {
+      when(
+        () => mockCartUsecase.getCart(),
+      ).thenAnswer((_) async => const Left(ServerFailure('down', 500)));
+      cartBloc.add(const LoadCart());
+      expect((await settled()).cart.syncFailed, isTrue);
+
+      when(
+        () => mockCartUsecase.getCart(),
+      ).thenAnswer((_) async => Right(savedAt(7)));
+      final resolved = await cartBloc.resolveFor(9) as CartLoaded;
+      expect(resolved.cart.venueId, 7);
+    });
+
+    test(
+      'resolveFor looks behind an unpaid order from another venue',
+      () async {
+        when(() => mockCartUsecase.getPendingCheckout()).thenAnswer(
+          (_) async => Right(
+            CheckoutResult(
+              orderId: 1,
+              barId: 7,
+              status: 'pending',
+              paymentStatus: 'pending',
+              total: 10,
+              message: '',
+            ),
+          ),
+        );
+        cartBloc.add(const LoadCart());
+        await cartBloc.stream.firstWhere((s) => s is CheckoutSuccess);
+        expect(await cartBloc.resolveFor(9), isA<CartLoaded>());
+      },
+    );
+
+    test('undoing an edit never leaves the cart updating', () async {
+      when(
+        () => mockCartUsecase.syncCart(any()),
+      ).thenAnswer((_) async => Right(savedAt(7)));
+      cartBloc.add(const LoadCart());
+      await settled();
+      cartBloc.add(const SyncCart(force: true));
+      await settled();
+      cartBloc
+        ..add(const UpdateCartItem(menuItemId: 1, quantity: 3))
+        ..add(const UpdateCartItem(menuItemId: 1, quantity: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect((cartBloc.state as CartLoaded).isLoading, isTrue);
+      await settled();
+      verify(() => mockCartUsecase.syncCart(any())).called(1);
+    });
+  });
 }

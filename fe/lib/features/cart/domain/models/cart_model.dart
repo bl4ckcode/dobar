@@ -187,11 +187,13 @@ class ValidationIssue {
   final String severity;
   final String message;
   final String? relatedField;
+  final int? menuItemId;
 
   ValidationIssue({
     required this.severity,
     required this.message,
     this.relatedField,
+    this.menuItemId,
   });
 
   factory ValidationIssue.fromJson(Map<String, dynamic> json) {
@@ -199,6 +201,7 @@ class ValidationIssue {
       severity: json['severity'] ?? 'info',
       message: json['message'] ?? '',
       relatedField: json['related_field'],
+      menuItemId: json['menu_item_id'] as int?,
     );
   }
 }
@@ -355,6 +358,47 @@ abstract class CartModel {
 
   factory CartModel.fromJson(Map<String, dynamic> json) =
       _CartModelImpl.fromJson;
+}
+
+extension CartModelStatus on CartModel {
+  static const _syncError = 'sync_error';
+
+  int? get venueId =>
+      items.map((item) => item.barId).where((id) => id > 0).firstOrNull;
+
+  bool get syncFailed =>
+      validationIssues.any((issue) => issue.severity == _syncError);
+
+  bool get hasItemIssues =>
+      validationIssues.any((issue) => issue.relatedField == 'items');
+
+  bool isUnavailable(CartItemModel item) => validationIssues.any(
+    (issue) =>
+        issue.relatedField == 'items' &&
+        (issue.menuItemId != null
+            ? issue.menuItemId == item.menuItemId
+            : issue.message ==
+                      'Item ${item.menuItemId} not found in this bar' ||
+                  (issue.message ==
+                          '${item.menuItemName} is currently unavailable' &&
+                      items
+                              .where(
+                                (other) =>
+                                    other.menuItemName == item.menuItemName,
+                              )
+                              .length ==
+                          1)),
+  );
+
+  CartModel withSyncFailure() => copyWith(
+    validationIssues: [
+      ...validationIssues.where((issue) => issue.severity != _syncError),
+      ValidationIssue(
+        severity: _syncError,
+        message: 'Offline: Unable to reliably sync cart prior to checkout.',
+      ),
+    ],
+  );
 }
 
 class _CartModelImpl implements CartModel {

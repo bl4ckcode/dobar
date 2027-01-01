@@ -1,6 +1,6 @@
 # Frontend ↔ backend communication
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
 Rolling handoff: one latest update per sender. Git and Linear own history. Implementation and local checks do not establish deployment, provider or native-device E2E acceptance.
 
@@ -15,6 +15,7 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Imple
 
 ## Latest frontend update
 
+- Date: 2027-01-01. Scope: [C07](../.specs/mvp-v0.1/C07-cart-revalidation.md). Cart validation matches the optional `menu_item_id` on item issues; older name-only responses are matched only when the name is unique. Deploy the backend change for reliable duplicate-name identification. Evidence: [cart model](../fe/lib/features/cart/domain/models/cart_model.dart); local implementation, not deployed.
 - Date: 2026-12-31. Scope: [C08](../.specs/mvp-v0.1/C08-card-checkout.md), [C11](../.specs/mvp-v0.1/C11-order-tracking.md). The app reloads `GET /cart/checkout/pending` when the order it is waiting on becomes active; it relies on the backend change below to stop showing older unpaid orders.
 - Carried forward: after a Pix sheet is closed or times out unpaid, the next `POST /payments/v2/charge` carries a new idempotency key. Debug builds add a "simulate payment" button calling `POST /payments/v2/{payment_id}/simulate-approval`. Nubank Pay is no longer offered.
 - Recipient action: deploy BE and DPE; the app alone still gets 409 when switching from Pix to card.
@@ -23,6 +24,7 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Imple
 
 ## Latest backend update
 
+- Date: 2027-01-01. Scope: [C07](../.specs/mvp-v0.1/C07-cart-revalidation.md). Cart sync item validation issues now include optional `menu_item_id`; existing fields and messages are unchanged, so older clients remain compatible. Evidence: [cart schema](../be/app/bars_and_restaurants/schemas/cart.py), [service](../be/app/bars_and_restaurants/services/cart_service.py); local implementation, not deployed.
 - Date: 2026-12-31. Scope: [C08](../.specs/mvp-v0.1/C08-card-checkout.md), [C09](../.specs/mvp-v0.1/C09-pix-checkout.md).
 - `GET /cart/checkout/pending` now considers only the customer's latest checkout and returns `null` once it is paid or closed; older unpaid orders are no longer offered for payment. Response schema unchanged.
 - Carried forward: a card `POST /payments/v2/charge` first cancels the order's unpaid Mercado Pago Pix. `409 CONFLICT` can mean the Pix could not be cancelled (for example, already paid), or, with no cancellation attempted, that the key was reused with another method or another attempt is unresolved.
