@@ -40,6 +40,8 @@ from ..schemas.menus import (
 from app.database import database
 from app.errors import APIError, ErrorCode
 from ..services.menu_extraction import MenuExtractionUnavailable
+from ..drink_categories import DRINK_CATEGORIES
+from app.advertising.services import plan_allowances
 from app.auth.middleware import get_current_active_user
 from app.auth.auth_models import User
 from app.auth.rbac_middleware import AuthUser, authorize_bar_permission, emit_bar_headers
@@ -505,14 +507,7 @@ async def get_drink_categories():
     results = await database.fetch_all(query)
     
     categories = {
-        "drink_categories": [
-            {"category": "drinks_trending", "label": "🔥 Em Alta", "description": "Moscow Mule, Aperol Spritz, Espresso Martini"},
-            {"category": "cachaça_cocktails", "label": "🇧🇷 Drinks Brasileiros", "description": "Caipirinha, Rabo de Galo, Batidas"},
-            {"category": "drinks_classicos", "label": "🍸 Clássicos", "description": "Mojito, Margarita, Piña Colada"},
-            {"category": "batidas", "label": "🥤 Batidas", "description": "Coco, Maracujá, Amendoim"},
-            {"category": "cervejas", "label": "🍺 Cervejas", "description": "Chopp, Long Necks, Artesanais"},
-            {"category": "destilados", "label": "🥃 Destilados", "description": "Shots, Cachaça, Rum, Tequila"},
-        ],
+        "drink_categories": DRINK_CATEGORIES,
         "food_categories": [
             {"category": "petiscos_fritos", "label": "🍟 Fritos", "description": "Batata, Bolinho, Coxinha"},
             {"category": "petiscos_grelhados", "label": "🔥 Grelhados", "description": "Calabresa, Espetinhos, Carnes"},
@@ -624,10 +619,11 @@ async def extract_menu_unified(
         
         await authorize_menu_extraction(bar_id, current_user)
         try:
-            result = await menu_extraction_service.extract_menu_from_url(
-                menu_url, 
-                language_hint
-            )
+            async with plan_allowances.menu_scan(bar_id):
+                result = await menu_extraction_service.extract_menu_from_url(
+                    menu_url,
+                    language_hint
+                )
             return MenuExtractionResponse(**result)
         except MenuExtractionUnavailable:
             raise APIError(503, ErrorCode.SERVER_UNAVAILABLE, "A leitura do cardápio está indisponível. Tente novamente em instantes.")
@@ -672,7 +668,8 @@ async def extract_menu_unified(
     
     await authorize_menu_extraction(bar_id, current_user)
     try:
-        result = await menu_extraction_service.extract_menu(content, language_hint)
+        async with plan_allowances.menu_scan(bar_id):
+            result = await menu_extraction_service.extract_menu(content, language_hint)
         return MenuExtractionResponse(**result)
     except MenuExtractionUnavailable:
         raise APIError(503, ErrorCode.SERVER_UNAVAILABLE, "A leitura do cardápio está indisponível. Tente novamente em instantes.")
@@ -698,10 +695,11 @@ async def extract_menu_from_url(
     from ..services.menu_extraction import menu_extraction_service
     
     try:
-        result = await menu_extraction_service.extract_menu_from_url(
-            request.menu_url, 
-            request.language_hint
-        )
+        async with plan_allowances.menu_scan(request.bar_id):
+            result = await menu_extraction_service.extract_menu_from_url(
+                request.menu_url,
+                request.language_hint
+            )
         return MenuExtractionResponse(**result)
     except MenuExtractionUnavailable:
         raise APIError(503, ErrorCode.SERVER_UNAVAILABLE, "A leitura do cardápio está indisponível. Tente novamente em instantes.")

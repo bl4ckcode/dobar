@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from uuid import UUID
 from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -120,6 +121,13 @@ class RefundRequestAPI(BaseModel):
     reason: Optional[str] = None
     idempotency_key: str
     seller_credential: Optional[str] = Field(default=None, min_length=1, repr=False)
+
+
+class MercadoPagoPlanRequest(BaseModel, extra="forbid"):
+    reference: UUID
+    plan: Literal["pro", "master", "vip"]
+    cycle: Literal["monthly", "annual"]
+    amount_cents: int = Field(gt=0, strict=True)
 
 
 class MercadoPagoCancelRequest(BaseModel):

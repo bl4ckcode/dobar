@@ -222,7 +222,7 @@ class TestCampaignPublish:
         """Draft campaign should be publishable to active/scheduled"""
         with patch("app.advertising.services.campaign_service.database") as mock_db:
             mock_db.fetch_one = AsyncMock(return_value={
-                "id": 1, "bar_id": 16, "status": "draft",
+                "id": 1, "bar_id": 16, "status": "draft", "included_in_pro": False,
                 "start_time": datetime.now(timezone.utc) - timedelta(hours=1),
                 "estimated_performance": {"daily_reach": 1000, "estimated_clicks": 50, "estimated_impressions": 2000}
             })
@@ -240,7 +240,7 @@ class TestCampaignPublish:
         """Draft campaign with future start_time should become scheduled"""
         with patch("app.advertising.services.campaign_service.database") as mock_db:
             mock_db.fetch_one = AsyncMock(return_value={
-                "id": 1, "bar_id": 16, "status": "draft",
+                "id": 1, "bar_id": 16, "status": "draft", "included_in_pro": False,
                 "start_time": datetime.now(timezone.utc) + timedelta(days=1),
                 "estimated_performance": None
             })

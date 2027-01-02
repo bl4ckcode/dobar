@@ -47,6 +47,7 @@ from .payment.venue_account_routes import venue_account_router
 from .order_worker import run_order_worker
 from .payment import close_dpe_client
 from .advertising.routes import advertising_router
+from .advertising.business_plan_routes import router as business_plan_router
 from .bars_and_restaurants.routes.bundles import bundles_router
 from .auth.api_key_middleware import ApiKeyMiddleware
 from .auth.mfa_routes import mfa_router
@@ -266,6 +267,7 @@ app.include_router(places_router)
 app.include_router(bank_accounts_router)
 app.include_router(dashboard_router)
 app.include_router(advertising_router)
+app.include_router(business_plan_router)
 app.include_router(bundles_router)
 app.include_router(home_router)
 app.include_router(notifications_router)

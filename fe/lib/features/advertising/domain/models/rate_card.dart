@@ -79,6 +79,13 @@ class PlacementRate {
       );
 }
 
+typedef ProCampaignAllowance = ({
+  int remaining,
+  List<String> campaignTypes,
+  int radiusKm,
+  int runDays,
+});
+
 /// The full rate card for the active bar.
 class RateCard {
   /// Region used to price the bar (`BR`, `US`, `MX`, ...), uppercased.
@@ -104,6 +111,8 @@ class RateCard {
   /// The bar's current remaining credits — the values to display and spend.
   final Map<String, int> creditsAvailable;
 
+  final ProCampaignAllowance? proAllowance;
+
   /// Server timestamp of the response, when present.
   final DateTime? generatedAt;
 
@@ -115,11 +124,13 @@ class RateCard {
     required this.creditBuckets,
     required this.creditsByTier,
     required this.creditsAvailable,
+    this.proAllowance,
     this.generatedAt,
   });
 
   factory RateCard.fromJson(Map<String, dynamic> json) {
     final rawPlacements = json['placements'] as Map? ?? const {};
+    final pro = json['pro_allowance'] as Map?;
     return RateCard(
       regionCode: json['region_code'] as String? ?? 'BR',
       currency: json['currency'] as String? ?? 'BRL',
@@ -140,8 +151,34 @@ class RateCard {
       creditsAvailable: Map<String, int>.from(
         json['credits_available'] as Map? ?? const {},
       ),
+      proAllowance: pro == null
+          ? null
+          : (
+              remaining: pro['remaining'] as int,
+              campaignTypes: (pro['campaign_types'] as List).cast<String>(),
+              radiusKm: pro['radius_km'] as int,
+              runDays: pro['run_days'] as int,
+            ),
       generatedAt: DateTime.tryParse(json['generated_at'] as String? ?? ''),
     );
+  }
+
+  bool get onlyIncludedCampaigns =>
+      tier.toLowerCase() == 'regular' && (proAllowance?.remaining ?? 0) > 0;
+
+  ProCampaignAllowance? includedCampaign(String campaignType) {
+    final allowance = proAllowance;
+    if (allowance == null ||
+        allowance.remaining == 0 ||
+        !allowance.campaignTypes.contains(campaignType)) {
+      return null;
+    }
+    final paid = switch (tier.toLowerCase()) {
+      'vip' => true,
+      'master' => campaignType != 'map' && campaignType != 'banner',
+      _ => false,
+    };
+    return paid ? null : allowance;
   }
 
   /// Credits the bar may actually spend for a given placement.

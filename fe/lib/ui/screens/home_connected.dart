@@ -1,3 +1,4 @@
+import 'package:barz/features/advertising/presentation/widgets/home_highlights.dart';
 import 'package:barz/features/orders/presentation/cubit/active_order_cubit.dart';
 import 'package:barz/features/orders/presentation/widgets/active_order_banner.dart';
 import 'package:flutter/material.dart';
@@ -75,6 +76,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
   /// Distance moved before Home data (server-side distances) is reloaded.
   static const double _reloadDistanceMeters = 50;
   LocationModel? _lastLoadedLocation;
+  int _highlightsRefresh = 0;
 
   Future<void> _startLocation() async {
     final cubit = context.read<LocationCubit>();
@@ -125,6 +127,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
   Future<void> _refresh() async {
     await context.read<LocationCubit>().restoreIfGranted();
     if (!mounted) return;
+    setState(() => _highlightsRefresh++);
     _load(force: true);
   }
 
@@ -242,6 +245,9 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
 
   Widget _buildScrollBody(BuildContext context, DobarColors colors) {
     final l10n = AppLocalizations.of(context)!;
+    final location =
+        _lastLoadedLocation ??
+        context.read<LocationCubit>().state.currentLocation;
     return RefreshIndicator(
       onRefresh: _refresh,
       color: colors.buttonPrimary,
@@ -252,6 +258,12 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
         padding: const EdgeInsets.only(bottom: BarzSpacing.lg),
         children: [
           const SizedBox(height: BarzSpacing.sm),
+          if (location != null)
+            HomeHighlights(
+              latitude: location.latitude,
+              longitude: location.longitude,
+              refreshToken: _highlightsRefresh,
+            ),
           _buildSectionTitleWithSubtitle(
             l10n.meet_our_partners,
             l10n.here_are_the_closest_partners,

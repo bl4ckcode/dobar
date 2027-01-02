@@ -959,8 +959,40 @@ Text Primary:    #FFFFFF
 Text Secondary:  #B0B0B0
 Font:            Space Grotesk (headings), system (body)
 Icons:           Lucide icon library
+```
 
 
 ### Customer Profile — Account, Activity, Payments and Settings
 
 The [C04 profile prompt](../../.specs/mvp-v0.1/profile-redesign/lovable-prompt.md) and [source handoff](../../.specs/mvp-v0.1/profile-redesign/react-source-handoff.md) cover the avatar-free Conta entry, grouped profile menu and destination flows. User-supplied export: `bl4ckcode/pixel-perfect-replica` at `2a32eb05a8702bba1e9c8dd1ada8fb817b613f52`. Only profile-related surfaces are authorized for this translation; home, badges and toolbar refinements are deferred. Backend eligibility and native-wallet gaps remain explicit in the handoff.
+
+## B11 / B12 · Dobar Pro e planos de campanhas · 2027-01-01
+
+**CONTEXT** — Export a React browser prototype for Brazilian venue owners/admins. Keep the existing dashboard, profile menu and campaigns page. Use mocked props only. Separate Dobar Pro (sales reporting and preferred prices) from Regular, Master and VIP (campaign placements). Pro + Regular keeps Regular. Never show trial, automatic renewal, consumer benefits, commission savings or unsupported priority claims.
+
+**OVERALL VIBE** — Industrial Modern. Use Lucide crown and chart icons, high contrast neutral surfaces, compact uppercase labels, generous spacing, tabular price numerals, Dobar gold #FFDE59 for selected states and primary actions. Support dark and light themes.
+
+**PAGE STRUCTURE** — Dashboard after totals, show “Vendas dos últimos 30 dias” with reusable “Dobar Pro” badge for Free, report for Pro. Open a shared responsive dialog from dashboard/profile (Pro selected) or campaigns (Campanhas selected). Use two accessible tabs. Show a Mensal / Anual switch, current plan and validity. Pro explains paid completed orders, sales total and member pricing. Align Regular, Master, VIP cards horizontally on desktop with equal price baselines and visible actions. Stack at narrow widths without clipping. Regular R$ 0, Master R$ 249, VIP R$ 749. Show actual Pro prices with struck-through original, gold R$ 199 or R$ 599 and “Preço Pro”. Pro R$ 49. Annual totals equal 12 monthly prices. Pro R$ 588, Master R$ 2.988 (Pro R$ 2.388), VIP R$ 8.988 (Pro R$ 7.188). Show no annual savings. Regular includes no paid placements. Master adds home highlights, sponsored search, push and promotion boosts. VIP also includes map and banners. Describe eligible placements without promising delivery or free impressions. Always label the entire term. State “Pagamento único. Renove quando quiser após o vencimento.” and “Até 12x, conforme condições do Mercado Pago.” Use “Continuar no Mercado Pago”.
+
+**COPY AND STATES** — For Free show “Entenda suas vendas e pague menos nas campanhas” with “Conhecer o Pro”. For Pro + Regular show “Seu Pro está ativo. Você tem acesso ao relatório de vendas e ao preço Pro no Master e no VIP. Seu plano de campanhas continua Regular.” The report shows “Pedidos concluídos e pagos” and “Total vendido”. Give it loading, empty and retry states. The reusable badge opens Pro only when locked. Replace “Desbloquear” with “Gerenciar” for current members. Never badge an unrestricted feature.
+
+Keep monthly and annual prices visible in a compact comparison header when changing periods. Show the active price in large high-contrast numbers with a small term suffix. Use “De R$ 249 por R$ 199 por mês” as the accessible name, with a line through the old price only. For Free members show the payable price first and “Com Pro, R$ 199/mês” as an invitation to view Pro. Use “Plano atual” for Regular when active and “Ativo até {data}” for a paid term. Do not sell a second term while active. If pending, offer “Retomar pagamento” for that selection and “Atualizar status”. For stale pricing show “O preço mudou. Confira o total antes de continuar.” For a dispute show “Pagamento em análise”. Separate provider processing from confirmed activation.
+
+**INTERACTIONS** — B11-AC01/02 map entry, plan comparison, period and disabled double submit. B11-AC03/04 and B12-AC03 map return, pending, retry, declined, expired, refunded and server-confirmed fixtures. B11-AC05 excludes legacy trial actions. B12-AC01/02/04 cover active dates, no plan, unavailable, unauthorized and venue switch. No payment collection, authorization or inferred success. Preserve focus, Escape dismissal, keyboard order, accessible price labels, live status and 48px targets.
+
+**ANIMATIONS** — Subtle tab fade only. Disable motion for reduced motion.
+
+**TECHNICAL NOTE** — Supply exportable React components with named fixtures at 360 and 1280 px. After review export from Lovable and record repository path, exact commit and component paths here. Translation via dobar-react-to-flutter is blocked pending that source and approval. Compare dashboard → BusinessDashboardPage, badge → ProBadge, Pro → ProPlanSheet, comparison → SubscriptionPlansSheet, return → SubscriptionPlansPage. Check assets, semantic colors, typography, breakpoints, focus, screen reader, both themes, pt_BR and state coverage against export. Flutter integration after export uses BusinessPlansCubit scoped to barId. Preserve the venue in tab-scoped session state before leaving for Checkout Pro. On /business/subscription-plans resume login if needed, re-authorize that venue and refresh the catalog. Never apply a result to a different active venue. Clear stale selection on conflict, refresh and ask the buyer to review the new price. Keep credentials, payment IDs and checkout URLs out of browser storage and logs.
+
+**EXPORT AND TRANSLATION** — Source `bl4ckcode/bar-prime-dash` at `4f5ab0104445e9d0a676f0fc074befa06d50dc2e`, `src/components/plans`. Requested changes after review: no tabs, comparison inside the sheet, allowances instead of the sales report and the existing plan descriptions. These supersede the prompt above.
+
+| React | Flutter |
+| --- | --- |
+| PlansDialog | `BusinessPlansSheet` |
+| ProPlanSheet | `ProOfferView`, `ProMemberView` |
+| SubscriptionPlansSheet | `CampaignPlansView` |
+| PlanPrice, PeriodSwitch, OfferAction | `PlanPrice`, `CycleSwitch`, `PlanOfferAction` |
+| CheckoutNotice, CatalogNotice | `PlanStatusNotice`, `PlanFailureNotice` |
+| ProBadge | `ProBadge` |
+| SubscriptionPlansPage | `SubscriptionPlansPage` |
+| SalesReport, FixtureBar | Omitted |

@@ -34,6 +34,7 @@ from app.errors import APIError, ErrorCode, map_gateway_error
 from app.auth.dependencies import get_current_user
 from app.auth.auth_models import User
 from app.database import database
+from app.advertising.services.business_plans import guard_legacy
 from app.bars_and_restaurants.models.relational_models import Bar as BarModel, Order as OrderModel, Payout as PayoutModel, Dispute as DisputeModel
 from app.bars_and_restaurants.models.cart_models import OrderStatusHistory as OrderStatusHistoryModel
 from app.order_queue import OrderQueue
@@ -413,6 +414,7 @@ async def setup_trial(
     current_user: User = Depends(get_current_user),
     x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
 ):
+    guard_legacy()
     dpe = get_dpe_client()
     idempotency_key = x_idempotency_key or str(uuid.uuid4())
 
@@ -453,6 +455,7 @@ async def capture_subscription_payment(
     current_user: User = Depends(get_current_user),
     x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
 ):
+    guard_legacy()
     dpe = get_dpe_client()
     idempotency_key = x_idempotency_key or str(uuid.uuid4())
 
@@ -483,6 +486,7 @@ async def prorated_upgrade_charge(
     current_user: User = Depends(get_current_user),
     x_idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key"),
 ):
+    guard_legacy()
     if not request.proration_info:
         raise APIError.validation_error(
             message="proration_info is required for upgrade charges",
@@ -600,6 +604,7 @@ async def dpe_webhook(
     
     # 1. Handle Subscription Payments
     if metadata.get("type") == "subscription":
+        guard_legacy()
         if payload.status == "succeeded":
             from app.advertising.services.subscription_service import SubscriptionService
             try:

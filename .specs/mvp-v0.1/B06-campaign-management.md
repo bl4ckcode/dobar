@@ -31,7 +31,7 @@ Observed source references (inspection only; no runtime or E2E validation):
 - [fe/lib/features/advertising/presentation/widgets/multi_step_campaign_sheet.dart](../../fe/lib/features/advertising/presentation/widgets/multi_step_campaign_sheet.dart)
 - [be/app/advertising/routes.py](../../be/app/advertising/routes.py)
 - [be/app/advertising/pricing.py](../../be/app/advertising/pricing.py)
-- [fe/lib/features/advertising/presentation/widgets/subscription_plans_sheet.dart](../../fe/lib/features/advertising/presentation/widgets/subscription_plans_sheet.dart)
+- [fe/lib/features/advertising/presentation/widgets/plans/business_plans_sheet.dart](../../fe/lib/features/advertising/presentation/widgets/plans/business_plans_sheet.dart)
 
 ## Contracts and compatibility
 

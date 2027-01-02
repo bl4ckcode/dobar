@@ -28,6 +28,10 @@ from app.advertising.pricing import (
     placement_for_campaign_type
 )
 
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 class CampaignService:
     """Service for managing advertising campaigns"""
     
@@ -76,8 +80,21 @@ class CampaignService:
             # Default: sort by created_at descending
             query = query.order_by(AdvertisingCampaign.created_at.desc())
         
+        await CampaignService._activate_due(bar_id)
         results = await database.fetch_all(query)
         return [dict(r) for r in results]
+    
+    @staticmethod
+    async def _activate_due(bar_id: int) -> None:
+        """Move scheduled campaigns whose start time has passed to active, so the owner can pause them."""
+        now = datetime.now(timezone.utc)
+        await database.execute(
+            AdvertisingCampaign.__table__.update().where(
+                AdvertisingCampaign.bar_id == bar_id,
+                AdvertisingCampaign.status == CampaignStatus.SCHEDULED.value,
+                AdvertisingCampaign.start_time <= now
+            ).values(status=CampaignStatus.ACTIVE.value, updated_at=now)
+        )
     
     @staticmethod
     async def get_campaign(campaign_id: int, bar_id: int) -> Optional[Dict[str, Any]]:
@@ -87,13 +104,23 @@ class CampaignService:
             AdvertisingCampaign.bar_id == bar_id
         )
         result = await database.fetch_one(query)
-        return dict(result) if result else None
+        if not result:
+            return None
+        campaign = dict(result)
+        if (
+            campaign.get("status") == CampaignStatus.SCHEDULED.value
+            and _utc(campaign["start_time"]) <= datetime.now(timezone.utc)
+        ):
+            await CampaignService._activate_due(bar_id)
+            campaign["status"] = CampaignStatus.ACTIVE.value
+        return campaign
     
     @staticmethod
     async def create_campaign(
         bar_id: int,
         subscription_id: int,
-        data: CampaignCreate
+        data: CampaignCreate,
+        included_in_pro: bool = False
     ) -> Dict[str, Any]:
         """Create a new campaign with support for multi-placement campaigns."""
         now = datetime.now(timezone.utc)
@@ -152,6 +179,7 @@ class CampaignService:
             "budget_type": data.budget_type.value,
             "budget_amount": data.budget_amount,
             "budget_spent": Decimal("0.00"),
+            "included_in_pro": included_in_pro,
             "start_time": data.start_time,
             "end_time": data.end_time,
             "targeting": targeting,
@@ -231,6 +259,24 @@ class CampaignService:
         if not existing:
             return None
         
+        if existing["included_in_pro"]:
+            from app.advertising.services import business_plans, plan_allowances
+
+            if updates.budget_amount is not None:
+                raise APIError.bad_request("Campanhas incluídas no Pro não têm orçamento.")
+            # Resume extends end_time past the run limit, so only a later end is checked.
+            extends = updates.end_time and (
+                not existing["end_time"]
+                or business_plans.utc(updates.end_time) > business_plans.utc(existing["end_time"])
+            )
+            plan_allowances.check_included(
+                existing["campaign_type"],
+                updates.distribution,
+                business_plans.utc(existing["start_time"]),
+                business_plans.utc(updates.end_time) if extends else None,
+                updates.targeting,
+            )
+
         # Build update values
         update_values = {"updated_at": datetime.now(timezone.utc)}
         
@@ -246,13 +292,20 @@ class CampaignService:
             update_values["end_time"] = updates.end_time
         
         if updates.targeting is not None:
-            update_values["targeting"] = updates.targeting.model_dump()
+            targeting = updates.targeting.model_dump()
+            categories = (existing["targeting"] or {}).get("categories")
+            if categories:
+                targeting["categories"] = categories
+            update_values["targeting"] = targeting
         
         if updates.creative is not None:
             update_values["creative"] = updates.creative.model_dump()
         
         if updates.distribution is not None:
-            update_values["distribution"] = distribution_to_storage(updates.distribution)
+            distribution = updates.distribution
+            if existing["included_in_pro"]:
+                distribution = [d.model_copy(update={"budget": Decimal(0)}) for d in distribution]
+            update_values["distribution"] = distribution_to_storage(distribution)
             # Recalculate estimated performance
             from app.advertising.schemas import EstimatedPerformance
             est = CampaignService._estimate_performance(existing["budget_amount"], update_values["distribution"])
@@ -290,7 +343,7 @@ class CampaignService:
         now = datetime.now(timezone.utc)
         
         # Determine target status based on start_time
-        target_status = CampaignStatus.ACTIVE.value if existing["start_time"] <= now else CampaignStatus.SCHEDULED.value
+        target_status = CampaignStatus.ACTIVE.value if _utc(existing["start_time"]) <= now else CampaignStatus.SCHEDULED.value
         
         update_query = AdvertisingCampaign.__table__.update().where(
             AdvertisingCampaign.id == campaign_id
@@ -299,7 +352,17 @@ class CampaignService:
             updated_at=now
         )
         
-        await database.execute(update_query)
+        if existing["included_in_pro"]:
+            from app.advertising.services import plan_allowances
+
+            async with database.transaction():
+                await plan_allowances.reserve(bar_id, "campaign", campaign_id)
+                # reserve() holds the bar lock: a concurrent publish is only visible from here on.
+                if (await CampaignService.get_campaign(campaign_id, bar_id))["status"] != "draft":
+                    raise APIError.bad_request("Only draft campaigns can be published")
+                await database.execute(update_query)
+        else:
+            await database.execute(update_query)
         
         # Invalidate cache
         await CacheService.delete_pattern(f"campaigns:{bar_id}:*")
@@ -484,7 +547,7 @@ class CampaignService:
             raise APIError.bad_request("Only paused campaigns can be resumed")
         
         # Check if budget is exhausted
-        if Decimal(str(existing["budget_spent"])) >= Decimal(str(existing["budget_amount"])):
+        if not existing["included_in_pro"] and Decimal(str(existing["budget_spent"])) >= Decimal(str(existing["budget_amount"])):
             raise APIError.bad_request("Campaign budget is exhausted. Add more budget to resume.")
         
         now = datetime.now(timezone.utc)
@@ -497,7 +560,7 @@ class CampaignService:
         }
         
         if paused_at:
-            pause_duration = now - paused_at
+            pause_duration = now - _utc(paused_at)
             # Extend end_time by pause duration if end_time exists
             existing_end = existing.get("end_time")
             if existing_end:
@@ -599,59 +662,60 @@ class CampaignService:
     # =========================================================================
     
     @staticmethod
-    async def serve_featured(
-        latitude: float,
-        longitude: float,
-        limit: int = 10
-    ) -> List[FeaturedAd]:
-        """Get featured ads for home screen based on location"""
+    async def _live_ads(campaign_types: List[str], latitude: float, longitude: float) -> List[Dict[str, Any]]:
+        from app.bars_and_restaurants.models.relational_models import Bar
+        from app.bars_and_restaurants.services import places_service, venue_discovery
+
+        nearby = {
+            int(b["bar_id"]): b
+            for b in await places_service.find_bars_near_location(
+                latitude, longitude, venue_discovery.DISCOVERY_RADIUS_M
+            )
+        }
+        if not nearby:
+            return []
+        campaigns = AdvertisingCampaign.__table__
+        rows = await database.fetch_all(
+            select(campaigns, Bar.name.label("bar_name"), Bar.logo_url, Bar.timezone)
+            .join(Bar, Bar.id == campaigns.c.bar_id)
+            .where(
+                campaigns.c.bar_id.in_(nearby),
+                campaigns.c.campaign_type.in_(campaign_types),
+                campaigns.c.status.in_(("active", "scheduled")),
+                Bar.status.is_distinct_from("deactivated"),
+            )
+        )
         now = datetime.now(timezone.utc)
-        current_day = now.strftime("%a").lower()[:3]
-        current_hour = now.hour
-        
-        # Query active featured campaigns
-        # Note: In production, this would use MongoDB with geospatial index
-        # For now, we fetch all active featured campaigns and filter
-        query = AdvertisingCampaign.__table__.select().where(
-            AdvertisingCampaign.campaign_type == "featured",
-            AdvertisingCampaign.status == "active",
-            AdvertisingCampaign.budget_spent < AdvertisingCampaign.budget_amount
-        ).limit(limit * 2)  # Fetch more to allow filtering
-        
-        results = await database.fetch_all(query)
-        
-        featured_ads = []
-        for campaign in results:
-            targeting = campaign["targeting"] or {}
-            
-            # Filter by day
-            days = targeting.get("days", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
-            if current_day not in days:
-                continue
-            
-            # Filter by hour
-            hours_start = targeting.get("hours_start", 0)
-            hours_end = targeting.get("hours_end", 24)
-            if not (hours_start <= current_hour < hours_end):
-                continue
-            
-            # Get bar info (simplified - in production, join with bars table)
-            creative = campaign["creative"] or {}
-            
-            featured_ads.append(FeaturedAd(
-                bar_id=campaign["bar_id"],
-                bar_name=f"Bar {campaign['bar_id']}",  # TODO: Get actual bar name
-                logo_url=creative.get("logo_url"),
-                tagline=creative.get("tagline"),
-                distance_km=0.0,  # TODO: Calculate actual distance
-                campaign_id=campaign["id"]
-            ))
-            
-            if len(featured_ads) >= limit:
-                break
-        
-        return featured_ads
-    
+        ads = []
+        for row in map(dict, rows):
+            venue = nearby[row["bar_id"]]
+            distance = venue["approximateLocation"]
+            if venue_discovery.campaign_is_live(
+                row, now, row["timezone"]
+            ) and venue_discovery.campaign_in_range(row, distance):
+                creative = row["creative"] or {}
+                ads.append({
+                    **row,
+                    "tagline": creative.get("tagline") or "",
+                    "logo_url": creative.get("logo_url") or venue_discovery._sign(row["logo_url"]),
+                    "latitude": venue["latitude"],
+                    "longitude": venue["longitude"],
+                    "distance_km": round(distance / 1000, 1),
+                    "category": next(iter((row["targeting"] or {}).get("categories") or []), None),
+                })
+        ads.sort(key=lambda ad: (ad["included_in_pro"], ad["distance_km"], ad["id"]))
+        return ads
+
+    @staticmethod
+    async def serve_featured(latitude: float, longitude: float, limit: int = 10) -> List[FeaturedAd]:
+        ads = await CampaignService._live_ads(["featured", "map"], latitude, longitude)
+        ads = [ad for ad in ads if ad["campaign_type"] == "featured" or (ad["included_in_pro"] and ad["category"])]
+        return [
+            FeaturedAd(**{key: ad[key] for key in ("bar_id", "bar_name", "logo_url", "tagline", "distance_km", "category")},
+                       campaign_id=ad["id"])
+            for ad in ads[:limit]
+        ]
+
     @staticmethod
     async def serve_search(
         latitude: float,
@@ -660,64 +724,22 @@ class CampaignService:
         category: Optional[str] = None,
         limit: int = 3
     ) -> List[SearchAd]:
-        """Get sponsored search results"""
-        now = datetime.now(timezone.utc)
-        
-        query = AdvertisingCampaign.__table__.select().where(
-            AdvertisingCampaign.campaign_type == "search",
-            AdvertisingCampaign.status == "active",
-            AdvertisingCampaign.budget_spent < AdvertisingCampaign.budget_amount
-        ).limit(limit)
-        
-        results = await database.fetch_all(query)
-        
-        search_ads = []
-        for i, campaign in enumerate(results):
-            creative = campaign["creative"] or {}
-            
-            search_ads.append(SearchAd(
-                bar_id=campaign["bar_id"],
-                bar_name=f"Bar {campaign['bar_id']}",
-                logo_url=creative.get("logo_url"),
-                tagline=creative.get("tagline"),
-                position=i,
-                campaign_id=campaign["id"]
-            ))
-        
-        return search_ads
-    
+        ads = await CampaignService._live_ads(["search"], latitude, longitude)
+        return [
+            SearchAd(**{key: ad[key] for key in ("bar_id", "bar_name", "logo_url", "tagline")},
+                     position=position, campaign_id=ad["id"])
+            for position, ad in enumerate(ads[:limit])
+        ]
+
     @staticmethod
-    async def serve_map(
-        latitude: float,
-        longitude: float,
-        zoom_level: int,
-        limit: int = 5
-    ) -> List[MapSpotlight]:
-        """Get map spotlight ads"""
-        query = AdvertisingCampaign.__table__.select().where(
-            AdvertisingCampaign.campaign_type == "map",
-            AdvertisingCampaign.status == "active",
-            AdvertisingCampaign.budget_spent < AdvertisingCampaign.budget_amount
-        ).limit(limit)
-        
-        results = await database.fetch_all(query)
-        
-        map_ads = []
-        for campaign in results:
-            creative = campaign["creative"] or {}
-            
-            # TODO: Get actual bar location
-            map_ads.append(MapSpotlight(
-                bar_id=campaign["bar_id"],
-                bar_name=f"Bar {campaign['bar_id']}",
-                latitude=latitude + 0.001,  # Placeholder
-                longitude=longitude + 0.001,
-                logo_url=creative.get("logo_url"),
-                campaign_id=campaign["id"]
-            ))
-        
-        return map_ads
-    
+    async def serve_map(latitude: float, longitude: float, zoom_level: int, limit: int = 5) -> List[MapSpotlight]:
+        ads = await CampaignService._live_ads(["map"], latitude, longitude)
+        return [
+            MapSpotlight(**{key: ad[key] for key in ("bar_id", "bar_name", "latitude", "longitude", "logo_url")},
+                         campaign_id=ad["id"])
+            for ad in ads[:limit]
+        ]
+
     # =========================================================================
     # EVENT TRACKING
     # =========================================================================

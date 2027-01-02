@@ -1,4 +1,5 @@
 import os
+from urllib.parse import urlsplit
 import httpx
 import uuid
 from decimal import Decimal, ROUND_HALF_UP
@@ -64,6 +65,31 @@ class DPEClient:
             headers["X-Idempotency-Key"] = idempotency_key
         return headers
     
+    async def plan_checkout(self, reference: str, plan: str, cycle: str, amount_cents: int) -> str:
+        # Imported here: the payment contract tests load this file without `app` on sys.path.
+        from app.errors import APIError, ErrorCode
+
+        unavailable = APIError(503, ErrorCode.SERVER_UNAVAILABLE, "Mercado Pago indisponível.")
+        if not self.service_secret or self.service_secret == "dev-secret":
+            raise unavailable
+        client = await self._get_client()
+        try:
+            response = await client.post(
+                "/mercadopago/plans/checkout",
+                json={"reference": reference, "plan": plan, "cycle": cycle, "amount_cents": amount_cents},
+                headers=self._headers(reference),
+            )
+            response.raise_for_status()
+            url = response.json()["checkout_url"]
+            if not isinstance(url, str):
+                raise unavailable
+            target = urlsplit(url)
+            if target.scheme != "https" or target.netloc not in ("www.mercadopago.com.br", "sandbox.mercadopago.com.br"):
+                raise unavailable
+            return url
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise unavailable from None
+
     async def charge(
         self,
         order_id: int,

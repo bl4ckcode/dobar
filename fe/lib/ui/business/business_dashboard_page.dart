@@ -11,6 +11,7 @@ import 'package:barz/features/session/presentation/bloc/session_state.dart';
 import 'package:barz/features/session/domain/models/bar_access.dart';
 import 'package:barz/features/bars/presentation/bloc/dashboard_bloc.dart';
 import 'package:barz/features/bars/domain/models/dashboard_models.dart';
+import 'package:barz/features/advertising/presentation/widgets/plans/pro_plan_card.dart';
 import 'package:barz/ui/business/widgets/business_toolbars.dart';
 import 'package:barz/shared/presentation/widget/bar_setup_checklist.dart';
 
@@ -111,6 +112,8 @@ class _DashboardContent extends StatelessWidget {
                                 isLoading: dashboardState is DashboardLoading,
                               ),
                               const SizedBox(height: 24),
+                              if (isOwnerOrAdmin)
+                                ProPlanCard(barId: activeBar.barId),
                               _LiveOrderQueue(
                                 orders: dashboardState is DashboardLoaded
                                     ? dashboardState.recentOrders

@@ -12,6 +12,7 @@ abstract class FeaturedAd with _$FeaturedAd {
     @JsonKey(name: 'bar_name') required String barName,
     @JsonKey(name: 'logo_url') String? logoUrl,
     required String tagline,
+    String? category,
     @JsonKey(name: 'distance_km') required double distanceKm,
     @JsonKey(name: 'campaign_id') required int campaignId,
   }) = _FeaturedAd;

@@ -12,7 +12,9 @@ import 'package:barz/features/advertising/presentation/bloc/advertising_event.da
 import 'package:barz/features/advertising/presentation/bloc/advertising_state.dart';
 import 'package:barz/features/session/presentation/bloc/session_bloc.dart';
 import 'package:barz/features/session/presentation/bloc/session_state.dart';
+import 'package:barz/l10n/app_localizations.dart';
 import 'campaign_step_indicator.dart';
+import 'plans/pro_badge.dart';
 
 /// Multi-step campaign creation page.
 ///
@@ -141,6 +143,16 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
     _distribution = _selectedGoal.smartRecommendations(
       double.tryParse(_budgetController.text) ?? 500.0,
     );
+    final available = _availablePlacements;
+    if (_onlyIncluded && available.isNotEmpty) {
+      _selectOnly(
+        _distribution
+                .map((d) => d.placement)
+                .where(available.contains)
+                .firstOrNull ??
+            available.first,
+      );
+    }
   }
 
   @override
@@ -154,11 +166,75 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
     super.dispose();
   }
 
+  CampaignPlacement? get _primaryPlacement => _distribution.isEmpty
+      ? null
+      : _distribution
+            .reduce((a, b) => b.percentage > a.percentage ? b : a)
+            .placement;
+
+  ProCampaignAllowance? get _included {
+    final placement = _primaryPlacement;
+    final rateCard = context.read<AdvertisingBloc>().state.rateCard;
+    if (placement == null || rateCard == null || _distribution.length != 1) {
+      return null;
+    }
+    return rateCard.includedCampaign(_campaignTypeOf(placement));
+  }
+
+  String _campaignTypeOf(CampaignPlacement placement) =>
+      context
+          .read<AdvertisingBloc>()
+          .state
+          .rateCard
+          ?.placements[placement.canonicalKey]
+          ?.campaignType ??
+      placement.canonicalKey;
+
+  bool get _onlyIncluded =>
+      context.read<AdvertisingBloc>().state.rateCard?.onlyIncludedCampaigns ??
+      false;
+
+  List<CampaignPlacement> get _availablePlacements {
+    if (!_onlyIncluded) return CampaignPlacement.values;
+    final types = context
+        .read<AdvertisingBloc>()
+        .state
+        .rateCard!
+        .proAllowance!
+        .campaignTypes;
+    return [
+      for (final placement in CampaignPlacement.values)
+        if (types.contains(_campaignTypeOf(placement))) placement,
+    ];
+  }
+
+  void _selectOnly(CampaignPlacement placement) {
+    _distribution = [
+      PlacementDistribution(
+        placement: placement,
+        percentage: 100,
+        budget: _totalBudget,
+      ),
+    ];
+  }
+
+  double get _maxRadiusKm => _included?.radiusKm.toDouble() ?? 50;
+
   double get _totalBudget => double.tryParse(_budgetController.text) ?? 0.0;
 
+  /// The backend ends an included campaign after its run when no date is set.
+  DateTime? get _effectiveEndDate {
+    if (_endDate != null) return _endDate;
+    final included = _included;
+    return included == null
+        ? null
+        : _startDate.add(Duration(days: included.runDays));
+  }
+
   int get _campaignDays {
-    if (_endDate == null) return 7;
-    return _endDate!.difference(_startDate).inDays.clamp(1, 90);
+    final end = _effectiveEndDate;
+    if (end == null) return 7;
+    return end.difference(_startDate).inDays.clamp(1, 90);
   }
 
   EstimatedPerformance get _estimatedPerformance {
@@ -193,6 +269,12 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
           (sum, d) => sum + d.percentage,
         );
         if (!((total - 100).abs() < 0.01)) return false;
+        final included = _included;
+        if (included != null) {
+          return _endDate == null ||
+              _endDate!.difference(_startDate) <=
+                  Duration(days: included.runDays);
+        }
         if (_budgetType == BudgetType.credits) {
           return _validateCreditBudgets();
         }
@@ -349,13 +431,18 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
 
   Future<void> _selectDate(bool isStart) async {
     final now = DateTime.now();
+    final included = _included;
+    final lastDate = !isStart && included != null
+        ? _startDate.add(Duration(days: included.runDays))
+        : now.add(const Duration(days: 90));
+    final suggested = isStart
+        ? _startDate
+        : (_endDate ?? _startDate.add(const Duration(days: 7)));
     final picked = await showDatePicker(
       context: context,
-      initialDate: isStart
-          ? _startDate
-          : (_endDate ?? _startDate.add(const Duration(days: 7))),
+      initialDate: suggested.isAfter(lastDate) ? lastDate : suggested,
       firstDate: isStart ? now : _startDate,
-      lastDate: now.add(const Duration(days: 90)),
+      lastDate: lastDate,
       builder: (ctx, child) => Theme(
         data: ThemeData.dark().copyWith(
           colorScheme: const ColorScheme.dark(
@@ -372,7 +459,11 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
       setState(() {
         if (isStart) {
           _startDate = picked;
-          if (_endDate != null && _endDate!.isBefore(_startDate)) {
+          if (_endDate != null &&
+              (_endDate!.isBefore(_startDate) ||
+                  (included != null &&
+                      _endDate!.difference(_startDate).inDays >
+                          included.runDays))) {
             _endDate = null;
           }
         } else {
@@ -396,12 +487,8 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
   /// Whether `push_notification` must stay locked: the rate card tier is
   /// neither `master` nor `vip` (push is tier-gated and never credit-backed).
   bool get _isPushGated {
-    final tier = context
-        .read<AdvertisingBloc>()
-        .state
-        .rateCard
-        ?.tier
-        .toLowerCase();
+    final rateCard = context.read<AdvertisingBloc>().state.rateCard;
+    final tier = rateCard?.tier.toLowerCase();
     return tier != 'master' && tier != 'vip';
   }
 
@@ -419,6 +506,10 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
   }
 
   void _togglePlacement(CampaignPlacement placement, int index) {
+    if (_onlyIncluded) {
+      setState(() => _selectOnly(placement));
+      return;
+    }
     // `push_notification` is tier-gated (master/vip only) and never
     // credit-backed — redirect regular bars to the plans upsell.
     if (placement == CampaignPlacement.pushNotification &&
@@ -487,6 +578,13 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
   /// create → publish, so by the time `isLoadingCampaign` flips false the
   /// selected campaign already carries its post-publish status.
   void _onAdvertisingStateChanged(AdvertisingState state) {
+    if (mounted &&
+        !_isLaunching &&
+        _onlyIncluded &&
+        (_distribution.length != 1 ||
+            !_availablePlacements.contains(_distribution.first.placement))) {
+      setState(_applySmartDistribution);
+    }
     if (!mounted || !_isLaunching || state.isLoadingCampaign) return;
 
     setState(() => _isLaunching = false);
@@ -523,17 +621,18 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
     );
     final name = _nameController.text.trim();
     final tagline = _taglineController.text.trim();
+    final included = _included;
 
     return CreateCampaignRequest(
       barId: barId,
       name: name,
       campaignType: _campaignTypeFor(primary.placement),
-      budgetType: _budgetType,
-      budgetAmount: _totalBudget,
+      budgetType: included == null ? _budgetType : BudgetType.fixed,
+      budgetAmount: included == null ? _totalBudget : 1,
       startDate: _startDate,
       endDate: _endDate,
       targeting: CampaignTargeting(
-        radiusKm: _radiusKm,
+        radiusKm: _radiusKm.clamp(1, _maxRadiusKm).toDouble(),
         ageMin: _ageMin.round(),
         ageMax: _ageMax.round(),
         peakHoursOnly: _peakHoursOnly,
@@ -596,6 +695,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
 
   void _showLaunchSuccess([CampaignStatus? status]) {
     final ep = _estimatedPerformance;
+    final included = _included;
     final title = switch (status) {
       CampaignStatus.active => 'Campanha no ar!',
       CampaignStatus.scheduled => 'Campanha agendada!',
@@ -609,7 +709,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
       builder: (ctx) => _LaunchSuccessDialog(
         name: _nameController.text,
         title: title,
-        budget: _totalBudget,
+        budget: included == null ? _totalBudget : null,
         days: _campaignDays,
         estimatedPerformance: ep,
         onViewCampaign: () {
@@ -622,6 +722,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
             _currentStep = 0;
             _selectedGoal = CampaignGoal.footTraffic;
             _budgetController.text = '500';
+            _loadRateCard();
             _applySmartDistribution();
             _taglineController.clear();
             _prefillName();
@@ -951,7 +1052,8 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
     );
     final isValid = (totalPct - 100).abs() < 0.01;
     final budgetOptions = _availableBudgetTypes();
-    final minViolation = _minBudgetViolation();
+    final included = _included;
+    final minViolation = included == null ? _minBudgetViolation() : null;
     final isCredits = _budgetType == BudgetType.credits;
     final rateCard = context.watch<AdvertisingBloc>().state.rateCard;
     final isLoadingRates = context
@@ -968,204 +1070,213 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Budget input - matching Lovable
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF121212),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF2C2C2C)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Orçamento Total',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.8,
-                      color: dobarColors.labelSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _budgetController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(
-                        RegExp(r'^\d+\.?\d{0,2}'),
+            if (included != null) ...[
+              _IncludedCampaignNotice(allowance: included),
+              const SizedBox(height: 16),
+            ] else ...[
+              // Budget input - matching Lovable
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF121212),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF2C2C2C)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Orçamento Total',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.8,
+                        color: dobarColors.labelSecondary,
                       ),
-                    ],
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'Space Grotesk',
                     ),
-                    decoration: InputDecoration(
-                      prefixText: 'R\$ ',
-                      prefixStyle: const TextStyle(
-                        color: barzGold,
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _budgetController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                          RegExp(r'^\d+\.?\d{0,2}'),
+                        ),
+                      ],
+                      style: const TextStyle(
+                        color: Colors.white,
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                         fontFamily: 'Space Grotesk',
                       ),
-                      hintText: '500',
-                      hintStyle: TextStyle(
-                        color: dobarColors.labelSecondary.withValues(
-                          alpha: 0.5,
-                        ),
-                      ),
-                      filled: true,
-                      fillColor: const Color(0xFF0A0A0A),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
+                      decoration: InputDecoration(
+                        prefixText: 'R\$ ',
+                        prefixStyle: const TextStyle(
                           color: barzGold,
-                          width: 1.5,
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'Space Grotesk',
+                        ),
+                        hintText: '500',
+                        hintStyle: TextStyle(
+                          color: dobarColors.labelSecondary.withValues(
+                            alpha: 0.5,
+                          ),
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF0A0A0A),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: barzGold,
+                            width: 1.5,
+                          ),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 18,
                         ),
                       ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 18,
-                      ),
+                      onChanged: (_) {
+                        setState(() {
+                          _distribution = _distribution.map((d) {
+                            return PlacementDistribution(
+                              placement: d.placement,
+                              percentage: d.percentage,
+                              budget: _totalBudget * d.percentage / 100,
+                            );
+                          }).toList();
+                        });
+                      },
                     ),
-                    onChanged: (_) {
-                      setState(() {
-                        _distribution = _distribution.map((d) {
-                          return PlacementDistribution(
-                            placement: d.placement,
-                            percentage: d.percentage,
-                            budget: _totalBudget * d.percentage / 100,
-                          );
-                        }).toList();
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'orçamento total da campanha',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: dobarColors.labelSecondary.withValues(alpha: 0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 16),
-            Text(
-              'Forma de pagamento',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.8,
-                color: dobarColors.labelSecondary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (isLoadingRates && rateCard == null)
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF121212),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF2C2C2C)),
-                ),
-                child: const Row(
-                  children: [
-                    SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: barzGold,
-                      ),
-                    ),
-                    SizedBox(width: 12),
+                    const SizedBox(height: 4),
                     Text(
-                      'Carregando tabela de preços…',
-                      style: TextStyle(fontSize: 12, color: Colors.white70),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: budgetOptions.map((t) {
-                  final selected = _budgetType == t;
-                  return GestureDetector(
-                    onTap: () => setState(() => _budgetType = t),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: selected ? barzGold : const Color(0xFF2C2C2C),
-                          width: selected ? 1.5 : 1,
+                      'orçamento total da campanha',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: dobarColors.labelSecondary.withValues(
+                          alpha: 0.7,
                         ),
-                        color: selected
-                            ? barzGold.withValues(alpha: 0.1)
-                            : Colors.transparent,
-                      ),
-                      child: Text(
-                        _budgetTypeLabel(t),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: selected
-                              ? barzGold
-                              : dobarColors.labelSecondary,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            if (minViolation != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: errorRed.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: errorRed.withValues(alpha: 0.3)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      LucideIcons.triangle_alert,
-                      size: 16,
-                      color: errorRed,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        minViolation,
-                        style: const TextStyle(fontSize: 11, color: errorRed),
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
 
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+              Text(
+                'Forma de pagamento',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.8,
+                  color: dobarColors.labelSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (isLoadingRates && rateCard == null)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF121212),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF2C2C2C)),
+                  ),
+                  child: const Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: barzGold,
+                        ),
+                      ),
+                      SizedBox(width: 12),
+                      Text(
+                        'Carregando tabela de preços…',
+                        style: TextStyle(fontSize: 12, color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: budgetOptions.map((t) {
+                    final selected = _budgetType == t;
+                    return GestureDetector(
+                      onTap: () => setState(() => _budgetType = t),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: selected
+                                ? barzGold
+                                : const Color(0xFF2C2C2C),
+                            width: selected ? 1.5 : 1,
+                          ),
+                          color: selected
+                              ? barzGold.withValues(alpha: 0.1)
+                              : Colors.transparent,
+                        ),
+                        child: Text(
+                          _budgetTypeLabel(t),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: selected
+                                ? barzGold
+                                : dobarColors.labelSecondary,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              if (minViolation != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: errorRed.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: errorRed.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        LucideIcons.triangle_alert,
+                        size: 16,
+                        color: errorRed,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          minViolation,
+                          style: const TextStyle(fontSize: 11, color: errorRed),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 16),
+            ],
 
             // Date range - matching Lovable style
             Row(
@@ -1181,7 +1292,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                 Expanded(
                   child: _buildDateField(
                     label: 'Término',
-                    date: _endDate,
+                    date: _effectiveEndDate,
                     placeholder: 'Sem data fim',
                     onTap: () => _selectDate(false),
                   ),
@@ -1193,7 +1304,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
 
             // Credit balances — `credits_available` is the bar's real
             // balance; `credits_by_tier` is plan marketing data (upsell copy).
-            if (isCredits && rateCard != null)
+            if (included == null && isCredits && rateCard != null)
               Container(
                 margin: const EdgeInsets.only(bottom: 16),
                 padding: const EdgeInsets.all(14),
@@ -1255,65 +1366,66 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                 ),
               ),
 
-            // Smart distribution button - matching Lovable
-            Center(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF121212),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF2C2C2C)),
-                ),
-                child: MaterialButton(
-                  onPressed: () {
-                    setState(() {
-                      _applySmartDistribution();
-                    });
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Distribuição inteligente aplicada!'),
-                        backgroundColor: barzGold,
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                  },
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 14,
-                  ),
-                  shape: RoundedRectangleBorder(
+            if (!_onlyIncluded)
+              // Smart distribution button - matching Lovable
+              Center(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF121212),
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF2C2C2C)),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: barzGold.withValues(alpha: 0.15),
-                          shape: BoxShape.circle,
+                  child: MaterialButton(
+                    onPressed: () {
+                      setState(() {
+                        _applySmartDistribution();
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Distribuição inteligente aplicada!'),
+                          backgroundColor: barzGold,
+                          duration: Duration(seconds: 1),
                         ),
-                        child: const Icon(
-                          LucideIcons.wand_sparkles,
-                          size: 16,
-                          color: barzGold,
+                      );
+                    },
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: barzGold.withValues(alpha: 0.15),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            LucideIcons.wand_sparkles,
+                            size: 16,
+                            color: barzGold,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text(
-                        'Distribuição Inteligente',
-                        style: TextStyle(
-                          color: barzGold,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
+                        const SizedBox(width: 12),
+                        const Text(
+                          'Distribuição Inteligente',
+                          style: TextStyle(
+                            color: barzGold,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
 
             const SizedBox(height: 24),
 
@@ -1328,7 +1440,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
             const SizedBox(height: 12),
 
             // Placement channels with colored icons
-            ...CampaignPlacement.values.asMap().entries.map((entry) {
+            ..._availablePlacements.asMap().entries.map((entry) {
               final placement = entry.value;
               final index = _distribution.indexWhere(
                 (d) => d.placement == placement,
@@ -1422,7 +1534,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                         ),
                       ],
                     ),
-                    if (isEnabled) ...[
+                    if (isEnabled && included == null) ...[
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -1528,7 +1640,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
             }),
 
             // Distribution bar with colored segments
-            if (_distribution.isNotEmpty) ...[
+            if (_distribution.isNotEmpty && included == null) ...[
               const SizedBox(height: 8),
               Container(
                 height: 40,
@@ -2055,7 +2167,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          '${_radiusKm.round()} km',
+                          '${_radiusKm.clamp(1, _maxRadiusKm).round()} km',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
@@ -2075,11 +2187,11 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                       trackHeight: 4,
                     ),
                     child: Slider(
-                      value: _radiusKm,
+                      value: _radiusKm.clamp(1, _maxRadiusKm).toDouble(),
                       min: 1,
-                      max: 50,
-                      divisions: 49,
-                      label: '${_radiusKm.round()} km',
+                      max: _maxRadiusKm,
+                      divisions: _maxRadiusKm.round() - 1,
+                      label: '${_radiusKm.clamp(1, _maxRadiusKm).round()} km',
                       onChanged: (v) => setState(() => _radiusKm = v),
                     ),
                   ),
@@ -2090,9 +2202,12 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                         '1 km',
                         style: TextStyle(fontSize: 10, color: Colors.white38),
                       ),
-                      const Text(
-                        '50 km',
-                        style: TextStyle(fontSize: 10, color: Colors.white38),
+                      Text(
+                        '${_maxRadiusKm.round()} km',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.white38,
+                        ),
                       ),
                     ],
                   ),
@@ -2402,6 +2517,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
   // STEP 5: REVIEW & LAUNCH
   Widget _buildStep5Review() {
     final ep = _estimatedPerformance;
+    final included = _included;
 
     return ResponsiveCenterContainer(
       maxWidthPercentage: 0.5,
@@ -2483,8 +2599,8 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                   _buildReviewRow(
                     icon: LucideIcons.calendar,
                     label: 'Duração',
-                    value: _endDate != null
-                        ? '${DateFormat('d MMM').format(_startDate)} a ${DateFormat('d MMM yyyy').format(_endDate!)} ($_campaignDays dias)'
+                    value: _effectiveEndDate != null
+                        ? '${DateFormat('d MMM').format(_startDate)} a ${DateFormat('d MMM yyyy').format(_effectiveEndDate!)} ($_campaignDays dias)'
                         : '${DateFormat('d MMM yyyy').format(_startDate)} (em aberto)',
                   ),
                   const SizedBox(height: 16),
@@ -2500,7 +2616,9 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'R\$ ${_totalBudget.toStringAsFixed(2)}',
+                    included == null
+                        ? 'R\$ ${_totalBudget.toStringAsFixed(2)}'
+                        : AppLocalizations.of(context)!.plans_included_in_pro,
                     style: const TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.bold,
@@ -2538,14 +2656,15 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            'R\$ ${d.budget.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: barzGold,
+                          if (included == null)
+                            Text(
+                              'R\$ ${d.budget.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: barzGold,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -2566,7 +2685,9 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                           ),
                         ),
                         Text(
-                          'R\$ ${_totalBudget.toStringAsFixed(2)}',
+                          included == null
+                              ? 'R\$ ${_totalBudget.toStringAsFixed(2)}'
+                              : 'R\$ 0,00',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -2593,7 +2714,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                     icon: LucideIcons.map_pin,
                     label: 'Alcance',
                     value:
-                        '${_radiusKm.round()} km · ${_ageMin.round()}-${_ageMax.round()} anos',
+                        '${_radiusKm.clamp(1, _maxRadiusKm).round()} km · ${_ageMin.round()}-${_ageMax.round()} anos',
                   ),
                 ],
               ),
@@ -2601,72 +2722,76 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
 
             const SizedBox(height: 16),
 
-            // Performance card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF121212),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF2C2C2C)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        LucideIcons.trending_up,
-                        size: 16,
-                        color: barzGold,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Performance Estimada',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: dobarColors.labelPrimary,
+            if (included == null)
+              // Performance card
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF121212),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF2C2C2C)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.trending_up,
+                          size: 16,
+                          color: barzGold,
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildMetricBox(
-                          label: 'Alcance/dia',
-                          value: '~${_formatCompact(ep.dailyReach)}',
-                          isGold: true,
+                        const SizedBox(width: 8),
+                        Text(
+                          'Performance Estimada',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: dobarColors.labelPrimary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _buildMetricBox(
-                          label: 'Cliques',
-                          value: '~${_formatCompact(ep.estimatedClicks)}',
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _buildMetricBox(
-                          label: 'Impressões',
-                          value: '~${_formatCompact(ep.estimatedImpressions)}',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Estimativas baseadas em performance histórica. Resultados reais podem variar.',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: dobarColors.labelSecondary.withValues(alpha: 0.6),
+                      ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildMetricBox(
+                            label: 'Alcance/dia',
+                            value: '~${_formatCompact(ep.dailyReach)}',
+                            isGold: true,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildMetricBox(
+                            label: 'Cliques',
+                            value: '~${_formatCompact(ep.estimatedClicks)}',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildMetricBox(
+                            label: 'Impressões',
+                            value:
+                                '~${_formatCompact(ep.estimatedImpressions)}',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Estimativas baseadas em performance histórica. Resultados reais podem variar.',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: dobarColors.labelSecondary.withValues(
+                          alpha: 0.6,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
             const SizedBox(height: 100),
           ],
@@ -3027,7 +3152,7 @@ class _DaySchedule extends StatelessWidget {
 class _LaunchSuccessDialog extends StatefulWidget {
   final String name;
   final String title;
-  final double budget;
+  final double? budget;
   final int days;
   final EstimatedPerformance estimatedPerformance;
   final VoidCallback onViewCampaign;
@@ -3134,7 +3259,7 @@ class _LaunchSuccessDialogState extends State<_LaunchSuccessDialog>
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'R\$ ${widget.budget.toStringAsFixed(2)} · ${widget.days} dias',
+                  '${widget.budget == null ? AppLocalizations.of(context)!.plans_included_in_pro : 'R\$ ${widget.budget!.toStringAsFixed(2)}'} · ${widget.days} dias',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -3185,4 +3310,35 @@ class _LaunchSuccessDialogState extends State<_LaunchSuccessDialog>
       ),
     );
   }
+}
+
+class _IncludedCampaignNotice extends StatelessWidget {
+  final ProCampaignAllowance allowance;
+
+  const _IncludedCampaignNotice({required this.allowance});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(BarzSpacing.lg),
+    decoration: BoxDecoration(
+      color: barzGold.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(BarzRadii.lg),
+      border: Border.all(color: barzGold.withValues(alpha: 0.3)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const ProBadge(),
+        const SizedBox(height: BarzSpacing.sm),
+        Text(
+          AppLocalizations.of(context)!.plans_included_wizard(
+            '${allowance.remaining}',
+            '${allowance.radiusKm}',
+            '${allowance.runDays}',
+          ),
+          style: barzTextTheme.bodyMedium!.copyWith(color: Colors.white),
+        ),
+      ],
+    ),
+  );
 }

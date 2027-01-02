@@ -26,7 +26,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Dict, Optional, Set
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from uuid import UUID
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -138,6 +139,10 @@ class MercadoPagoGateway(PaymentGateway):
         self._client_id = config.get("MP_CLIENT_ID") or ""
         self._client_secret = config.get("MP_CLIENT_SECRET") or ""
         self._redirect_uri = config.get("MP_REDIRECT_URI") or ""
+        self.platform_collector = str(config.get("MP_PLATFORM_COLLECTOR_ID") or "").strip()
+        self._platform_live = str(config.get("MP_PLATFORM_TEST_MODE")).strip().lower() != "true"
+        self._platform_token = (config.get("MP_PLATFORM_ACCESS_TOKEN") or "").strip()
+        self._plan_return = (config.get("MP_PLAN_RETURN_URL") or "").strip()
         self._notification_url = config.get("MP_NOTIFICATION_URL") or None
         self._webhook_secret = (config.get("MP_WEBHOOK_SECRET") or "").strip()
         self._fee_bps = int(config.get("MP_APPLICATION_FEE_BPS") or 0)
@@ -368,6 +373,90 @@ class MercadoPagoGateway(PaymentGateway):
         return await self._token({"grant_type": "refresh_token", "refresh_token": refresh_token})
 
     # ----------------------------------------------------------------- payments
+
+    async def plan_checkout(self, reference: UUID, plan: str, cycle: str, amount_cents: int) -> str:
+        if not (
+            self.platform_collector.isdigit()
+            and self._platform_token
+            and self._webhook_secret
+            and self._notification_url
+            and self._notification_url.startswith("https://")
+            and self._plan_return.startswith("https://")
+        ):
+            raise ValueError("Missing platform checkout configuration")
+        now = datetime.now(timezone.utc)
+        period = "anual" if cycle == "annual" else "mensal"
+        body = {
+            "external_reference": f"dobar-plan:{reference}",
+            "items": [
+                {
+                    "id": f"{plan}-{cycle}",
+                    "title": f"Dobar {plan.title() if plan != 'vip' else 'VIP'} · {period}",
+                    "quantity": 1,
+                    "currency_id": "BRL",
+                    "unit_price": _cents_to_reais(amount_cents),
+                }
+            ],
+            "payment_methods": {
+                "installments": 12,
+                "excluded_payment_types": [{"id": "ticket"}],
+            },
+            "notification_url": self._notification_url,
+            "back_urls": {k: self._plan_return for k in ("success", "failure", "pending")},
+            "auto_return": "approved",
+            "expires": True,
+            "expiration_date_from": _iso(now),
+            "expiration_date_to": _iso(now + timedelta(minutes=30)),
+        }
+        response = await self._request(
+            "POST",
+            "/checkout/preferences",
+            token=self._platform_token,
+            json_body=body,
+            idempotency_key=str(reference),
+        )
+        response.raise_for_status()
+        result = response.json()
+        url = str(result.get("init_point") or "")
+        if (
+            str(result.get("collector_id")) != self.platform_collector
+            or urlsplit(url).netloc
+            not in (
+                "www.mercadopago.com.br",
+                "sandbox.mercadopago.com.br",
+            )
+            or not url.startswith("https://")
+        ):
+            raise ValueError("Invalid checkout response")
+        return url
+
+    async def platform_event(self, payment_id: str) -> Optional[Dict[str, Any]]:
+        if not self._platform_token or not self.platform_collector.isdigit():
+            raise ValueError("Missing platform credentials")
+        response = await self._request(
+            "GET", f"/v1/payments/{payment_id}", token=self._platform_token
+        )
+        response.raise_for_status()
+        payment = response.json()
+        reference = str(payment.get("external_reference") or "")
+        if (
+            str(payment.get("id")) != payment_id
+            or str(payment.get("collector_id")) != self.platform_collector
+            or payment.get("live_mode") is not self._platform_live
+            or payment.get("currency_id") != "BRL"
+            or not reference.startswith("dobar-plan:")
+        ):
+            return None
+        status = payment["status"]
+        if status == "approved" and _reais_to_cents(payment.get("transaction_amount_refunded")):
+            status = "in_mediation"
+        return {
+            "reference": str(UUID(reference.removeprefix("dobar-plan:"))),
+            "payment_id": payment_id,
+            "status": status,
+            "amount_cents": _reais_to_cents(payment["transaction_amount"]),
+            "currency": "BRL",
+        }
 
     def _application_fee_cents(self, amount_cents: int, kwargs: Dict[str, Any]) -> int:
         fee = kwargs.get("application_fee_cents")

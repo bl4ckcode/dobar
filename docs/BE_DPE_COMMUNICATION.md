@@ -1,6 +1,6 @@
 # Backend ↔ payment engine communication
 
-Last updated: 2026-12-30
+Last updated: 2027-01-01
 
 Rolling handoff: one latest update per sender. Git and Linear own history. Local tests are separate from deployment, provider sandbox and settlement evidence.
 
@@ -12,12 +12,11 @@ Rolling handoff: one latest update per sender. Git and Linear own history. Local
 
 ## Latest backend update
 
-- Date: 2026-12-30. Scope: [C09](../.specs/mvp-v0.1/C09-pix-checkout.md), [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md). Before a card charge, BE calls `POST /mercadopago/payments/cancel` for the order's pending Pix and charges only if `charge_status` is `cancelled` or `rejected`. Deploy DPE before BE.
-- Carried forward: BE keeps each venue's opaque `seller_credential` and sends it on charge, refund and cancel for connected venues (`MERCADOPAGO_PURCHASES_ENABLED`); DPE reads it from `GET /payments/internal/mercadopago/sellers/{seller_user_id}/credential` and forwards events to `/payments/webhook`.
-- Evidence: [cancel tests](../be/tests/test_release_pending_pix.py), local only; not deployed.
+- Date: 2027-01-01. Scope: [B11](../.specs/mvp-v0.1/B11-subscription-purchase.md), [B12](../.specs/mvp-v0.1/B12-subscription-management.md). [Client](../be/app/payment/dpe_client.py) calls `POST /mercadopago/plans/checkout` with reference (UUID), plan (pro/master/vip), cycle (monthly/annual), amount_cents (BRL) and the reference as idempotency key. Response contains checkout_url. No venue credentials or split.
+- [Internal callback](../be/app/advertising/business_plan_routes.py) accepts `POST /payments/internal/mercadopago/plans` with reference, payment_id (string), status, amount_cents and currency. Require a non-default shared service secret. [BE tests](../be/tests/test_business_plans.py) use a mock DPE. Deploy DPE before enabling checkout in BE. Review business_plan_purchases.review_payment_ids for overlapping or duplicate approved payments. Reconcile these manually with the provider. No automatic refund is issued.
 
 ## Latest DPE update
 
-- Date: 2026-12-30. Scope: [C09](../.specs/mvp-v0.1/C09-pix-checkout.md), [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md). New service-auth route `POST /mercadopago/payments/cancel` takes `gateway_id` (the Mercado Pago payment id, digits) and `seller_credential`, returns `{charge_status}`: `cancelled`, or the payment's current status when Mercado Pago refuses. 502 means the outcome is unknown.
-- Carried forward: `/payments/charge` and refunds of Mercado Pago payments take `seller_credential`; `POST /webhooks/mercadopago` verifies the signature and forwards only final states; payment storage is process-local. Secrets to set: `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_REDIRECT_URI`, `MP_CREDENTIAL_KEYS`, `MP_WEBHOOK_SECRET`, `MP_NOTIFICATION_URL`, `MP_APPLICATION_FEE_BPS`.
-- Evidence: [adapter tests](../dpe/tests/gateways/test_mercadopago_gateway.py), mocked; no real cancel made; not deployed.
+- Date: 2027-01-01. Scope: B11/B12. [Gateway](../dpe/dobar_payment/gateways/mercadopago.py) creates a 30-minute preference on Dobar’s account with up to 12 installments. [Routes](../dpe/dobar_payment/api/routes.py) verify signed payment notifications, re-read the payment and isolate platform references from seller orders. Partial refunds map to in_mediation for review. [Tests](../dpe/tests/test_mercadopago_routes.py) are mocked.
+- Configure MP_PLATFORM_ACCESS_TOKEN, MP_PLATFORM_COLLECTOR_ID, MP_PLAN_RETURN_URL (HTTPS dashboard /business/subscription-plans), MP_NOTIFICATION_URL (HTTPS /webhooks/mercadopago), MP_WEBHOOK_SECRET, BARZ_BACKEND_URL and DPE_SERVICE_SECRET alongside existing gateway settings. If BE requires API_KEYS, configure BARZ_BACKEND_API_KEY on DPE. MP_PLATFORM_TEST_MODE=true accepts only test-mode payment events. Use separate test credentials and URLs. The default accepts only live events. Confirm account ownership, Pix, installment eligibility, settlement and replay in an isolated sandbox before launch.
+- Existing venue checkout, seller credentials, cancel-before-card and order callbacks remain separate. See [M01](../.specs/payment-provider/M01-mercadopago-marketplace.md) and [cancel tests](../be/tests/test_release_pending_pix.py). No deployment evidence.

@@ -10,6 +10,7 @@ import 'package:barz/core/design/tokens/spacing.dart';
 import 'package:barz/core/design/tokens/radii.dart';
 import 'package:barz/core/design/components/responsive_center_container.dart';
 import 'package:barz/core/router/app_routes.dart';
+import 'package:barz/features/advertising/presentation/widgets/plans/business_plans_sheet.dart';
 import 'package:barz/features/menu_reader/presentation/bloc/menu_reader_bloc.dart';
 import 'package:barz/features/menu_reader/presentation/bloc/menu_reader_event.dart';
 import 'package:barz/features/menu_reader/presentation/bloc/menu_reader_state.dart';
@@ -101,6 +102,14 @@ class _MenuReaderPageState extends State<MenuReaderPage>
                 state.errorMessage ?? l10n.menu_reader_error_extract,
               ),
               backgroundColor: errorRed,
+              action: state.scanLimitReached
+                  ? SnackBarAction(
+                      label: l10n.plans_see_pro,
+                      textColor: Colors.white,
+                      onPressed: () =>
+                          BusinessPlansSheet.show(context, barId: widget.barId),
+                    )
+                  : null,
             ),
           );
         }

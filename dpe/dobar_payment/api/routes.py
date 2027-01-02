@@ -2,9 +2,12 @@ import asyncio
 import base64
 import hashlib
 import logging
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
+
+import httpx
 
 from .dependencies import (
     gateway_registry,
@@ -26,6 +29,7 @@ from .schemas import (
     HealthResponse,
     MercadoPagoAuthorizeRequest,
     MercadoPagoCancelRequest,
+    MercadoPagoPlanRequest,
     MercadoPagoAuthorizeResponse,
     MercadoPagoCredentialResponse,
     MercadoPagoExchangeRequest,
@@ -812,10 +816,6 @@ class WebhookRoutes:
                 payload_bytes, headers, query or {}, request_id
             )
 
-        import os
-
-        import httpx
-
         from ..core.webhooks import WebhookHandler, WebhookVerificationError
 
         try:
@@ -996,8 +996,6 @@ def _mp_payment_lock(payment_ref: str) -> "asyncio.Lock":
 
 
 def _backend_target() -> tuple[str, str]:
-    import os
-
     return (
         os.getenv("BARZ_BACKEND_URL", "http://localhost:8000"),
         os.getenv("DPE_SERVICE_SECRET") or "",
@@ -1015,6 +1013,37 @@ class MercadoPagoRoutes:
     @staticmethod
     def _gateway() -> Any:
         return gateway_registry.get("mercadopago")
+
+    @staticmethod
+    async def plan_checkout(
+        request: MercadoPagoPlanRequest,
+    ) -> tuple[Dict[str, Any] | ErrorResponse, int]:
+        request_id = MercadoPagoRoutes._request_id()
+        gateway = MercadoPagoRoutes._gateway()
+        if not gateway:
+            return MercadoPagoRoutes._unavailable(request_id)
+        key = f"mp-plan:{request.reference}"
+        fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+        async with _mp_payment_lock(key):
+            if payment_store.idempotency_conflicts(key, fingerprint):
+                return (
+                    ErrorResponse(
+                        error_code="IDEMPOTENCY_CONFLICT",
+                        message="Plan checkout reference already used",
+                        request_id=request_id,
+                    ),
+                    409,
+                )
+            cached = payment_store.check_idempotency(key)
+            if cached:
+                return cached, 200
+            try:
+                url = await gateway.plan_checkout(**request.model_dump())
+            except (ValueError, httpx.HTTPError):
+                return MercadoPagoRoutes._unavailable(request_id)
+            result = {"checkout_url": url}
+            payment_store.store_idempotency(key, result, request_fingerprint=fingerprint)
+            return result, 200
 
     @staticmethod
     async def cancel_payment(request: MercadoPagoCancelRequest) -> tuple[Dict[str, Any] | ErrorResponse, int]:
@@ -1041,7 +1070,7 @@ class MercadoPagoRoutes:
         return (
             ErrorResponse(
                 error_code="GATEWAY_UNAVAILABLE",
-                message="Mercado Pago is not configured",
+                message="Mercado Pago is unavailable",
                 request_id=request_id,
             ),
             503,
@@ -1175,8 +1204,6 @@ class MercadoPagoRoutes:
     ) -> tuple[Dict[str, Any] | ErrorResponse, int]:
         import json
 
-        import httpx
-
         from .schemas import DpeBackendWebhookPayload
 
         gateway = MercadoPagoRoutes._gateway()
@@ -1213,11 +1240,31 @@ class MercadoPagoRoutes:
         if topic != "payment" or not data_id:
             return {"status": "ignored", "reason": f"unhandled_topic: {topic}"}, 200
         seller_user_id = str(body.get("user_id") or "")
-        if not seller_user_id:
+        if not seller_user_id.isdigit() or not data_id.isdigit():
             return {"status": "ignored", "reason": "missing_seller"}, 200
 
         backend_url, backend_secret = _backend_target()
         auth_headers = {"X-Service-Auth": backend_secret, "X-Request-ID": request_id}
+        if seller_user_id == gateway.platform_collector:
+            if not backend_secret or backend_secret == "dev-secret":
+                return MercadoPagoRoutes._unavailable(request_id)
+            if api_key := os.getenv("BARZ_BACKEND_API_KEY"):
+                auth_headers["X-API-Key"] = api_key
+            async with _mp_payment_lock(data_id):
+                try:
+                    event = await gateway.platform_event(data_id)
+                    if not event:
+                        return {"status": "ignored", "reason": "unrelated_payment"}, 200
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        forwarded = await client.post(
+                            f"{backend_url}/payments/internal/mercadopago/plans",
+                            json=event,
+                            headers=auth_headers,
+                        )
+                        forwarded.raise_for_status()
+                except (httpx.HTTPError, ValueError, KeyError):
+                    return MercadoPagoRoutes._unavailable(request_id)
+                return {"status": "processed"}, 200
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 lookup = await client.get(
@@ -1255,6 +1302,8 @@ class MercadoPagoRoutes:
                         ),
                         503,
                     )
+                if str(provider.get("order_code") or "").startswith("dobar-plan:"):
+                    return {"status": "ignored", "reason": "unrelated_payment"}, 200
                 status = provider.get("status")
                 if status not in _MP_FINAL_STATUSES:
                     return {"status": "ignored", "reason": f"not_final: {status}"}, 200

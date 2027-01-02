@@ -6,7 +6,7 @@ Serves featured ads, sponsored search results, and map spotlights.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, case, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.advertising.models import (
@@ -128,12 +128,17 @@ class AdServer:
         """
         now = datetime.now(timezone.utc)
         
+        effective_tier = case(
+            (and_(AdvertisingSubscription.prepaid_reference.is_not(None),
+                  AdvertisingSubscription.next_billing_date <= now), SubscriptionTier.REGULAR.value),
+            else_=cast(AdvertisingSubscription.tier, String)
+        )
         # Query active campaigns with bar and subscription info
         query = (
             select(
                 AdvertisingCampaign,
                 Bar,
-                AdvertisingSubscription
+                effective_tier
             )
             .join(Bar, AdvertisingCampaign.bar_id == Bar.id)
             .join(
@@ -156,7 +161,11 @@ class AdServer:
             # Order by tier priority (VIP=1, Master=2) then by budget remaining
             .order_by(
                 # VIP gets priority 1, Master gets 2, Regular gets 3
-                AdvertisingSubscription.tier.desc(),
+                case(
+                    (effective_tier == SubscriptionTier.VIP.value, 1),
+                    (effective_tier == SubscriptionTier.MASTER.value, 2),
+                    else_=3,
+                ),
                 # More budget remaining = higher priority
                 (AdvertisingCampaign.budget_amount - AdvertisingCampaign.budget_spent).desc()
             )
@@ -167,7 +176,7 @@ class AdServer:
         rows = result.all()
         
         ads = []
-        for campaign, bar, subscription in rows:
+        for campaign, bar, tier in rows:
             # Log impression
             await self._log_impression(campaign.id, placement)
             
@@ -182,7 +191,7 @@ class AdServer:
                 "tagline": creative.get("tagline") or bar.description,
                 "latitude": float(bar.latitude) if bar.latitude else None,
                 "longitude": float(bar.longitude) if bar.longitude else None,
-                "tier": subscription.tier.value,
+                "tier": tier,
                 "is_sponsored": True,
                 "placement": placement
             })

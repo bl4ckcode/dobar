@@ -62,6 +62,7 @@ All error responses from the API must follow this JSON structure:
 | \`NOT_FOUND\` | 404 | Resource not found | Resource not found |
 | \`CONFLICT\` | 409 | Resource already exists | Resource already exists |
 | \`VALIDATION_ERROR\` | 422 | Invalid data provided | Invalid data provided |
+| \`PLAN_LIMIT_REACHED\` | 409 | Monthly plan allowance used | Plan limit reached |
 | \`RATE_LIMITED\` | 429 | Too many requests | Too many requests, please try again later |
 | \`MAINTENANCE_MODE\` | 503 | Service under maintenance | Service is under maintenance |
 

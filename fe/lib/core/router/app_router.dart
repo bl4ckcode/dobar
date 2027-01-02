@@ -35,6 +35,7 @@ import 'package:barz/ui/business/menu_management_page.dart';
 import 'package:barz/ui/business/staff_management_page.dart';
 import 'package:barz/features/advertising/presentation/pages/campaigns_page.dart';
 import 'package:barz/features/bars/presentation/pages/create_bar/create_bar_page.dart';
+import 'package:barz/features/advertising/data/storage/plan_checkout_store.dart';
 import 'package:barz/features/advertising/presentation/pages/subscription_plans_page.dart';
 import 'package:barz/features/bars/presentation/pages/bar_detail_page.dart';
 import 'package:barz/features/promotions/presentation/pages/promotion_detail_page.dart';
@@ -126,6 +127,10 @@ final appRouter = GoRouter(
 
     if (!isAuthenticated) {
       if (isPublicRoute) return null;
+      final checkout = PlanCheckoutStore.instance;
+      checkout.resumeAfterLogin =
+          currentPath == AppRoute.businessSubscriptionPlans.path &&
+          checkout.venueId != null;
       if (intent.code != null) {
         return EntryCoordinator.invitationLocation(intent.code!);
       }
@@ -166,6 +171,13 @@ final appRouter = GoRouter(
       final destination = await EntryCoordinator(
         sessionBloc,
       ).resolve(currentPath);
+      final checkout = PlanCheckoutStore.instance;
+      if (checkout.resumeAfterLogin &&
+          destination != null &&
+          destination.startsWith('/business')) {
+        checkout.resumeAfterLogin = false;
+        return AppRoute.businessSubscriptionPlans.path;
+      }
       return destination == currentPath ? null : destination;
     }
 

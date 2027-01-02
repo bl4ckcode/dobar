@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../tokens/colors.dart';
 
-class GlowButton extends StatelessWidget {
+class GlowButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final Widget? leading;
@@ -22,11 +22,27 @@ class GlowButton extends StatelessWidget {
   });
 
   @override
+  State<GlowButton> createState() => _GlowButtonState();
+}
+
+class _GlowButtonState extends State<GlowButton> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
+    final GlowButton(
+      :label,
+      :onPressed,
+      :leading,
+      :trailing,
+      :badgeCount,
+      :enabled,
+      :wrapLabel,
+    ) = widget;
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (leading != null) ...[leading!, const SizedBox(width: 8)],
+        if (leading != null) ...[leading, const SizedBox(width: 8)],
         if (wrapLabel)
           Flexible(
             child: Text(
@@ -47,7 +63,7 @@ class GlowButton extends StatelessWidget {
               color: enabled ? barzDark : textSecondary,
             ),
           ),
-        if (badgeCount != null && badgeCount! > 0) ...[
+        if (badgeCount != null && badgeCount > 0) ...[
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -67,11 +83,20 @@ class GlowButton extends StatelessWidget {
         ],
       ],
     );
-    return GestureDetector(
+    final button = GestureDetector(
       onTap: enabled ? onPressed : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        foregroundDecoration: _focused
+            ? BoxDecoration(
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  width: 2,
+                ),
+                borderRadius: BorderRadius.circular(8),
+              )
+            : null,
         decoration: BoxDecoration(
           color: enabled
               ? barzGold
@@ -102,6 +127,19 @@ class GlowButton extends StatelessWidget {
           ],
         ),
       ),
+    );
+    return FocusableActionDetector(
+      enabled: enabled && onPressed != null,
+      onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) => onPressed?.call(),
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) => onPressed?.call(),
+        ),
+      },
+      child: button,
     );
   }
 }
