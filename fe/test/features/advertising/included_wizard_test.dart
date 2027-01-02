@@ -146,6 +146,7 @@ void main() {
     await tester.pump();
     final events = verify(() => advertising.add(captureAny())).captured;
     final request = events.whereType<CreateCampaignEvent>().single.request;
+    expect(request.barId, 7);
     expect(request.campaignType, CampaignType.map);
     expect(request.placementDistribution, {'map_pin': 100});
     expect(request.targeting!.radiusKm, lessThanOrEqualTo(35));

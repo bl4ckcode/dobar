@@ -959,6 +959,7 @@ Text Primary:    #FFFFFF
 Text Secondary:  #B0B0B0
 Font:            Space Grotesk (headings), system (body)
 Icons:           Lucide icon library
+```
 
 
 ### Customer Profile — Account, Activity, Payments and Settings

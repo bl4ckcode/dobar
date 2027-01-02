@@ -222,9 +222,19 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
 
   double get _totalBudget => double.tryParse(_budgetController.text) ?? 0.0;
 
+  /// The backend ends an included campaign after its run when no date is set.
+  DateTime? get _effectiveEndDate {
+    if (_endDate != null) return _endDate;
+    final included = _included;
+    return included == null
+        ? null
+        : _startDate.add(Duration(days: included.runDays));
+  }
+
   int get _campaignDays {
-    if (_endDate == null) return 7;
-    return _endDate!.difference(_startDate).inDays.clamp(1, 90);
+    final end = _effectiveEndDate;
+    if (end == null) return 7;
+    return end.difference(_startDate).inDays.clamp(1, 90);
   }
 
   EstimatedPerformance get _estimatedPerformance {
@@ -571,7 +581,8 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
     if (mounted &&
         !_isLaunching &&
         _onlyIncluded &&
-        _distribution.any((d) => !_availablePlacements.contains(d.placement))) {
+        (_distribution.length != 1 ||
+            !_availablePlacements.contains(_distribution.first.placement))) {
       setState(_applySmartDistribution);
     }
     if (!mounted || !_isLaunching || state.isLoadingCampaign) return;
@@ -1281,7 +1292,7 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                 Expanded(
                   child: _buildDateField(
                     label: 'Término',
-                    date: _endDate,
+                    date: _effectiveEndDate,
                     placeholder: 'Sem data fim',
                     onTap: () => _selectDate(false),
                   ),
@@ -2588,8 +2599,8 @@ class _MultiStepCampaignSheetState extends State<MultiStepCampaignSheet>
                   _buildReviewRow(
                     icon: LucideIcons.calendar,
                     label: 'Duração',
-                    value: _endDate != null
-                        ? '${DateFormat('d MMM').format(_startDate)} a ${DateFormat('d MMM yyyy').format(_endDate!)} ($_campaignDays dias)'
+                    value: _effectiveEndDate != null
+                        ? '${DateFormat('d MMM').format(_startDate)} a ${DateFormat('d MMM yyyy').format(_effectiveEndDate!)} ($_campaignDays dias)'
                         : '${DateFormat('d MMM yyyy').format(_startDate)} (em aberto)',
                   ),
                   const SizedBox(height: 16),

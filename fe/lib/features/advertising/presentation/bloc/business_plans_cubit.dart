@@ -19,7 +19,7 @@ class BusinessPlansCubit extends Cubit<BusinessPlansState> {
 
   Future<void> refresh() async {
     if (isClosed || state.busy) return;
-    emit(const BusinessPlansState(busy: true));
+    emit(BusinessPlansState(plans: state.plans, busy: true));
     try {
       final plans = await _repository.load(barId);
       if (!isClosed) emit(BusinessPlansState(plans: plans));
@@ -34,10 +34,16 @@ class BusinessPlansCubit extends Cubit<BusinessPlansState> {
     emit(BusinessPlansState(plans: plans, busy: true));
     try {
       await _repository.createHighlight(barId, category);
+    } catch (error) {
+      _failed(error, plans);
+      return;
+    }
+    // The highlight exists now, so a failed reload must not offer it again.
+    try {
       final updated = await _repository.load(barId);
       if (!isClosed) emit(BusinessPlansState(plans: updated));
     } catch (error) {
-      _failed(error, plans);
+      _failed(error);
     }
   }
 

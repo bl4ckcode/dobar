@@ -19,24 +19,50 @@ class ProPlanCard extends StatelessWidget {
   Widget build(BuildContext context) => BlocProvider(
     key: ValueKey('pro_plan_$barId'),
     create: (_) => getItInjector<BusinessPlansCubit>(param1: barId)..refresh(),
-    child: BlocBuilder<BusinessPlansCubit, BusinessPlansState>(
-      builder: (context, state) {
-        final plans = state.plans;
-        if (plans == null || plans.isPro) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(bottom: BarzSpacing.xl),
-          child: _FreeCard(
-            plans: plans,
-            onOpen: () async {
-              final cubit = context.read<BusinessPlansCubit>();
-              await BusinessPlansSheet.show(context, barId: barId);
-              await cubit.refresh();
-            },
-          ),
-        );
-      },
+    child: _ReloadOnSheetClose(
+      child: BlocBuilder<BusinessPlansCubit, BusinessPlansState>(
+        builder: (context, state) {
+          final plans = state.plans;
+          if (plans == null || plans.isPro) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: BarzSpacing.xl),
+            child: _FreeCard(
+              plans: plans,
+              onOpen: () => BusinessPlansSheet.show(context, barId: barId),
+            ),
+          );
+        },
+      ),
     ),
   );
+}
+
+class _ReloadOnSheetClose extends StatefulWidget {
+  final Widget child;
+
+  const _ReloadOnSheetClose({required this.child});
+
+  @override
+  State<_ReloadOnSheetClose> createState() => _ReloadOnSheetCloseState();
+}
+
+class _ReloadOnSheetCloseState extends State<_ReloadOnSheetClose> {
+  @override
+  void initState() {
+    super.initState();
+    BusinessPlansSheet.closed.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    BusinessPlansSheet.closed.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() => context.read<BusinessPlansCubit>().refresh();
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _FreeCard extends StatelessWidget {

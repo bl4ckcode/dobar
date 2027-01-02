@@ -387,10 +387,11 @@ async def update_campaign(
         existing = await CampaignService.get_campaign(campaign_id, bar_id)
         if not existing:
             raise APIError.not_found("Campaign not found")
-        await _validate_distribution_minimums(
-            updates.distribution, existing.get("budget_type"),
-            existing.get("start_time"), updates.end_time or existing.get("end_time")
-        )
+        if not existing.get("included_in_pro"):
+            await _validate_distribution_minimums(
+                updates.distribution, existing.get("budget_type"),
+                existing.get("start_time"), updates.end_time or existing.get("end_time")
+            )
     
     updated_campaign = await CampaignService.update_campaign(campaign_id, bar_id, updates)
     if not updated_campaign:

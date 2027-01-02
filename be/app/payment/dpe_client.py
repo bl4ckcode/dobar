@@ -6,8 +6,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Dict, Any
 from datetime import datetime
 
-from app.errors import APIError, ErrorCode
-
 DPE_URL = os.getenv("DPE_URL", "http://localhost:8001")
 DPE_SERVICE_SECRET = os.getenv("DPE_SERVICE_SECRET", "dev-secret")
 DPE_TIMEOUT = float(os.getenv("DPE_TIMEOUT", "30"))
@@ -68,6 +66,9 @@ class DPEClient:
         return headers
     
     async def plan_checkout(self, reference: str, plan: str, cycle: str, amount_cents: int) -> str:
+        # Imported here: the payment contract tests load this file without `app` on sys.path.
+        from app.errors import APIError, ErrorCode
+
         unavailable = APIError(503, ErrorCode.SERVER_UNAVAILABLE, "Mercado Pago indisponível.")
         if not self.service_secret or self.service_secret == "dev-secret":
             raise unavailable

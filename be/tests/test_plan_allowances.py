@@ -160,3 +160,28 @@ async def test_highlight_is_served_once_in_range_with_real_venue_data(venue, mon
         AdvertisingCampaign.__table__.update().values(end_time=datetime.now(timezone.utc) - timedelta(seconds=1))
     )
     assert (await client.get("/advertising/serve/featured", params=POINT)).json() == []
+
+
+@pytest.mark.asyncio
+async def test_included_campaign_survives_inferred_type_resume_and_edits(venue):
+    client, headers, _bar_id, dpe = venue
+    await buy_pro(client, headers, dpe)
+    body = campaign(distribution=[{"placement": "featured", "percentage": 100, "budget": 0}])
+    del body["campaign_type"]
+    created = await client.post(CAMPAIGNS, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    assert created.json()["campaign_type"] == "featured"
+    url = f"{CAMPAIGNS}/{created.json()['id']}"
+    assert (await client.post(url + "/publish", headers=headers)).status_code == 200
+    table = AdvertisingCampaign.__table__
+    past = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await database.execute(table.update().values(status="scheduled", start_time=past, end_time=past + timedelta(days=7)))
+    assert (await client.post(url + "/pause", headers=headers)).status_code == 200
+    await database.execute(table.update().values(paused_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+    assert (await client.post(url + "/resume", headers=headers)).status_code == 200
+    renamed = await client.put(url, json={"name": "Novo"}, headers=headers)
+    assert renamed.status_code == 200, renamed.text
+    moved = await client.put(url, json={"distribution": body["distribution"]}, headers=headers)
+    assert moved.status_code == 200, moved.text
+    longer = {"end_time": (past + timedelta(days=30)).isoformat()}
+    assert (await client.put(url, json=longer, headers=headers)).status_code == 400

@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from app.advertising.models import AdvertisingCampaign, BusinessAllowanceUse
 from app.advertising.pricing import CAMPAIGN_TYPE_BY_PLACEMENT
-from app.advertising.schemas import BudgetTypeEnum, ExtendedTargeting
+from app.advertising.schemas import BudgetTypeEnum, CampaignTypeEnum, ExtendedTargeting
 from app.advertising.services import business_plans
 from app.bars_and_restaurants.drink_categories import HIGHLIGHT_CATEGORIES
 from app.bars_and_restaurants.models.relational_models import Bar
@@ -142,6 +142,7 @@ async def include_campaign(bar_id, campaign, campaign_type):
         raise APIError.plan_limit_reached(EXHAUSTED["campaign"])
     return campaign.model_copy(
         update={
+            "campaign_type": CampaignTypeEnum(campaign_type),
             "budget_type": BudgetTypeEnum.FIXED,
             "budget_amount": Decimal(0),
             "start_time": start,

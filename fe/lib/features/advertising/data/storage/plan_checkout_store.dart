@@ -5,7 +5,9 @@ import 'plan_checkout_storage.dart'
 class PlanCheckoutStore {
   static final instance = PlanCheckoutStore();
 
-  bool resumeAfterLogin = false;
+  bool get resumeAfterLogin => storage.readPlanResume();
+
+  set resumeAfterLogin(bool value) => storage.writePlanResume(value);
 
   int? get venueId => int.tryParse(storage.readPlanVenue() ?? '');
 

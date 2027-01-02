@@ -27,7 +27,7 @@ class SubscriptionPlansPage extends StatefulWidget {
 
 class _SubscriptionPlansPageState extends State<SubscriptionPlansPage> {
   final int? _returnedVenue = PlanCheckoutStore.instance.venueId;
-  bool _switching = false;
+  bool _returnHandled = false;
 
   @override
   void initState() {
@@ -46,19 +46,18 @@ class _SubscriptionPlansPageState extends State<SubscriptionPlansPage> {
     final accessible = state.session.barAccess.any(
       (bar) => bar.barId == returned,
     );
-    if (returned != null &&
-        returned != active.barId &&
-        accessible &&
-        !_switching) {
-      _switching = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          context.read<SessionBloc>().add(
-            SessionEvent.switchActiveBar(barId: returned),
-          );
-        }
-      });
-      return const Center(child: BarzLoadingWidget());
+    if (!_returnHandled) {
+      _returnHandled = true;
+      if (returned != null && returned != active.barId && accessible) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            context.read<SessionBloc>().add(
+              SessionEvent.switchActiveBar(barId: returned),
+            );
+          }
+        });
+        return const Center(child: BarzLoadingWidget());
+      }
     }
     return BlocProvider(
       key: ValueKey('plans_page_${active.barId}'),

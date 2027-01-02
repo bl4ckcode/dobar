@@ -227,7 +227,7 @@ async def activate_ad(row, now, end):
         monthly_fee=Decimal(row["amount_cents"]) / (1200 if row["cycle"] == "annual" else 100),
         commission_rate=region[f"{plan}_commission"],
         credits=row["suspended_credits"] if row["suspended_credits"] is not None else credits(region, plan),
-        billing_cycle_start=now,
+        billing_cycle_start=utc(row["starts_at"]) if row["starts_at"] else now,
         next_billing_date=end,
         prepaid_reference=row["reference"],
         updated_at=now,

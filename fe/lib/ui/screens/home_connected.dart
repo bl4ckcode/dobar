@@ -76,6 +76,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
   /// Distance moved before Home data (server-side distances) is reloaded.
   static const double _reloadDistanceMeters = 50;
   LocationModel? _lastLoadedLocation;
+  int _highlightsRefresh = 0;
 
   Future<void> _startLocation() async {
     final cubit = context.read<LocationCubit>();
@@ -126,6 +127,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
   Future<void> _refresh() async {
     await context.read<LocationCubit>().restoreIfGranted();
     if (!mounted) return;
+    setState(() => _highlightsRefresh++);
     _load(force: true);
   }
 
@@ -260,6 +262,7 @@ class _HomeConnectedViewState extends State<HomeConnectedView>
             HomeHighlights(
               latitude: location.latitude,
               longitude: location.longitude,
+              refreshToken: _highlightsRefresh,
             ),
           _buildSectionTitleWithSubtitle(
             l10n.meet_our_partners,

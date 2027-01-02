@@ -35,6 +35,9 @@ class BusinessPlansSheet extends StatefulWidget {
     this.open = openPlanCheckout,
   });
 
+  /// Ticks whenever a plans sheet closes, so other plan views can reload.
+  static final closed = ValueNotifier<int>(0);
+
   static Future<void> show(
     BuildContext context, {
     required int barId,
@@ -58,7 +61,7 @@ class BusinessPlansSheet extends StatefulWidget {
           getItInjector<BusinessPlansCubit>(param1: barId)..refresh(),
       child: BusinessPlansSheet(initialView: view),
     ),
-  );
+  ).whenComplete(() => closed.value++);
 
   @override
   State<BusinessPlansSheet> createState() => _BusinessPlansSheetState();
@@ -75,11 +78,8 @@ class _BusinessPlansSheetState extends State<BusinessPlansSheet> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(
-      onResume: () {
-        if (_cubit.state.plans?.pending != null || _cubit.state.plans == null) {
-          _cubit.refresh();
-        }
-      },
+      // Plans can expire while suspended, so reload even without a pending payment.
+      onResume: () => _cubit.refresh(),
     );
   }
 

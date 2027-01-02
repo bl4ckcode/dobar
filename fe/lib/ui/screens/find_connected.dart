@@ -297,16 +297,16 @@ class FindConnectedViewState extends State<FindConnectedView>
         limit: 10,
       );
       if (!mounted) return;
-      final highlights = {for (final ad in ads) ad.barId: ad.campaignId};
+      // Ads arrive in serving priority; reversed so each bar keeps its first.
+      final highlights = {
+        for (final ad in ads.reversed) ad.barId: ad.campaignId,
+      };
       for (final id in {..._highlights.keys, ...highlights.keys}) {
         if (_highlights.containsKey(id) != highlights.containsKey(id)) {
           _customMarkers.remove('$id');
         }
       }
       _highlights = highlights;
-      for (final campaignId in highlights.values) {
-        _tracking.trackImpression(campaignId, AdPlacement.map);
-      }
       await _loadMarkers(bars);
     } catch (e) {
       debugPrint('[FindView] Highlights unavailable: $e');
@@ -335,6 +335,37 @@ class FindConnectedViewState extends State<FindConnectedView>
         }
       }
     }
+    await _trackVisibleHighlights(bars);
+  }
+
+  /// Counts an impression only for a highlighted marker that is on screen.
+  /// Bars sharing a position show a cluster marker and count in its sheet.
+  Future<void> _trackVisibleHighlights(List<BarModel> bars) async {
+    if (_highlights.isEmpty || !_mapController.isCompleted) return;
+    try {
+      final controller = await _mapController.future;
+      final region = await controller.getVisibleRegion();
+      if (!mounted) return;
+      final positions = <LatLng, int>{};
+      for (final bar in bars) {
+        if (bar.latitude == null || bar.longitude == null) continue;
+        final position = LatLng(bar.latitude!, bar.longitude!);
+        positions[position] = (positions[position] ?? 0) + 1;
+      }
+      for (final bar in bars) {
+        final campaignId = _highlights[bar.id];
+        if (campaignId == null || !_customMarkers.containsKey('${bar.id}')) {
+          continue;
+        }
+        if (bar.latitude == null || bar.longitude == null) continue;
+        final position = LatLng(bar.latitude!, bar.longitude!);
+        if (positions[position] == 1 && region.contains(position)) {
+          _tracking.trackImpression(campaignId, AdPlacement.map);
+        }
+      }
+    } catch (e) {
+      debugPrint('[FindView] Visible region unavailable: $e');
+    }
   }
 
   // void _refreshData(BuildContext context) {
@@ -353,8 +384,22 @@ class FindConnectedViewState extends State<FindConnectedView>
     _mapController.complete(controller);
   }
 
+  void _openHighlighted(BarModel bar) {
+    final campaignId = _highlights[bar.id];
+    if (campaignId != null) {
+      _tracking.trackClick(campaignId, AdPlacement.map);
+    }
+    _showBarBottomSheet(bar);
+  }
+
   void _showBarsAtLocationSheet(List<BarModel> bars) {
     final colors = context.dobarColors;
+    for (final bar in bars) {
+      final campaignId = _highlights[bar.id];
+      if (campaignId != null) {
+        _tracking.trackImpression(campaignId, AdPlacement.map);
+      }
+    }
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -405,7 +450,7 @@ class FindConnectedViewState extends State<FindConnectedView>
                   return InkWell(
                     onTap: () {
                       Navigator.pop(ctx);
-                      _showBarBottomSheet(bar);
+                      _openHighlighted(bar);
                     },
                     child: Row(
                       children: [
@@ -951,13 +996,7 @@ class FindConnectedViewState extends State<FindConnectedView>
                   icon: customIcon ?? BitmapDescriptor.defaultMarker,
                   infoWindow: InfoWindow(title: bar.name),
                   zIndexInt: _highlights.containsKey(bar.id) ? 1 : 0,
-                  onTap: () {
-                    final campaignId = _highlights[bar.id];
-                    if (campaignId != null) {
-                      _tracking.trackClick(campaignId, AdPlacement.map);
-                    }
-                    _showBarBottomSheet(bar);
-                  },
+                  onTap: () => _openHighlighted(bar),
                 ),
               );
             } else {
@@ -994,6 +1033,9 @@ class FindConnectedViewState extends State<FindConnectedView>
                 )
               : CameraPosition(target: LatLng(lat, lng), zoom: 15),
           onCameraMove: (position) => _lastCamera = position,
+          onCameraIdle: () {
+            if (barState is BarsLoaded) _trackVisibleHighlights(barState.bars);
+          },
           myLocationEnabled: true,
           myLocationButtonEnabled: false,
           zoomControlsEnabled: false,

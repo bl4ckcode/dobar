@@ -9,16 +9,21 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:intl/intl.dart';
 import 'ad_tracking_service.dart';
 import 'plans/plan_formatting.dart';
+import 'visible_impression.dart';
 
 class HomeHighlights extends StatefulWidget {
   final double latitude;
   final double longitude;
   final AdTrackingService? tracking;
 
+  /// Bump to fetch again at the same location, e.g. on pull-to-refresh.
+  final int refreshToken;
+
   const HomeHighlights({
     super.key,
     required this.latitude,
     required this.longitude,
+    this.refreshToken = 0,
     this.tracking,
   });
 
@@ -41,6 +46,9 @@ class _HomeHighlightsState extends State<HomeHighlights> {
   void didUpdateWidget(HomeHighlights old) {
     super.didUpdateWidget(old);
     if (old.latitude != widget.latitude || old.longitude != widget.longitude) {
+      _ads = const [];
+      _load();
+    } else if (old.refreshToken != widget.refreshToken) {
       _load();
     }
   }
@@ -100,8 +108,14 @@ class _HomeHighlightsState extends State<HomeHighlights> {
               separatorBuilder: (_, _) => const SizedBox(width: BarzSpacing.md),
               itemBuilder: (context, index) {
                 final ad = _ads[index];
-                _tracking.trackImpression(ad.campaignId, AdPlacement.home);
-                return _HighlightCard(ad: ad, onTap: () => _open(ad));
+                return VisibleImpression(
+                  key: ValueKey(ad.campaignId),
+                  onVisible: () => _tracking.trackImpression(
+                    ad.campaignId,
+                    AdPlacement.home,
+                  ),
+                  child: _HighlightCard(ad: ad, onTap: () => _open(ad)),
+                );
               },
             ),
           ),

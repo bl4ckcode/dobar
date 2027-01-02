@@ -80,8 +80,21 @@ class CampaignService:
             # Default: sort by created_at descending
             query = query.order_by(AdvertisingCampaign.created_at.desc())
         
+        await CampaignService._activate_due(bar_id)
         results = await database.fetch_all(query)
         return [dict(r) for r in results]
+    
+    @staticmethod
+    async def _activate_due(bar_id: int) -> None:
+        """Move scheduled campaigns whose start time has passed to active, so the owner can pause them."""
+        now = datetime.now(timezone.utc)
+        await database.execute(
+            AdvertisingCampaign.__table__.update().where(
+                AdvertisingCampaign.bar_id == bar_id,
+                AdvertisingCampaign.status == CampaignStatus.SCHEDULED.value,
+                AdvertisingCampaign.start_time <= now
+            ).values(status=CampaignStatus.ACTIVE.value, updated_at=now)
+        )
     
     @staticmethod
     async def get_campaign(campaign_id: int, bar_id: int) -> Optional[Dict[str, Any]]:
@@ -91,7 +104,16 @@ class CampaignService:
             AdvertisingCampaign.bar_id == bar_id
         )
         result = await database.fetch_one(query)
-        return dict(result) if result else None
+        if not result:
+            return None
+        campaign = dict(result)
+        if (
+            campaign.get("status") == CampaignStatus.SCHEDULED.value
+            and _utc(campaign["start_time"]) <= datetime.now(timezone.utc)
+        ):
+            await CampaignService._activate_due(bar_id)
+            campaign["status"] = CampaignStatus.ACTIVE.value
+        return campaign
     
     @staticmethod
     async def create_campaign(
@@ -242,12 +264,16 @@ class CampaignService:
 
             if updates.budget_amount is not None:
                 raise APIError.bad_request("Campanhas incluídas no Pro não têm orçamento.")
-            end_time = updates.end_time or existing["end_time"]
+            # Resume extends end_time past the run limit, so only a later end is checked.
+            extends = updates.end_time and (
+                not existing["end_time"]
+                or business_plans.utc(updates.end_time) > business_plans.utc(existing["end_time"])
+            )
             plan_allowances.check_included(
                 existing["campaign_type"],
                 updates.distribution,
                 business_plans.utc(existing["start_time"]),
-                business_plans.utc(end_time),
+                business_plans.utc(updates.end_time) if extends else None,
                 updates.targeting,
             )
 
@@ -266,13 +292,20 @@ class CampaignService:
             update_values["end_time"] = updates.end_time
         
         if updates.targeting is not None:
-            update_values["targeting"] = updates.targeting.model_dump()
+            targeting = updates.targeting.model_dump()
+            categories = (existing["targeting"] or {}).get("categories")
+            if categories:
+                targeting["categories"] = categories
+            update_values["targeting"] = targeting
         
         if updates.creative is not None:
             update_values["creative"] = updates.creative.model_dump()
         
         if updates.distribution is not None:
-            update_values["distribution"] = distribution_to_storage(updates.distribution)
+            distribution = updates.distribution
+            if existing["included_in_pro"]:
+                distribution = [d.model_copy(update={"budget": Decimal(0)}) for d in distribution]
+            update_values["distribution"] = distribution_to_storage(distribution)
             # Recalculate estimated performance
             from app.advertising.schemas import EstimatedPerformance
             est = CampaignService._estimate_performance(existing["budget_amount"], update_values["distribution"])
@@ -324,6 +357,9 @@ class CampaignService:
 
             async with database.transaction():
                 await plan_allowances.reserve(bar_id, "campaign", campaign_id)
+                # reserve() holds the bar lock: a concurrent publish is only visible from here on.
+                if (await CampaignService.get_campaign(campaign_id, bar_id))["status"] != "draft":
+                    raise APIError.bad_request("Only draft campaigns can be published")
                 await database.execute(update_query)
         else:
             await database.execute(update_query)
@@ -524,7 +560,7 @@ class CampaignService:
         }
         
         if paused_at:
-            pause_duration = now - paused_at
+            pause_duration = now - _utc(paused_at)
             # Extend end_time by pause duration if end_time exists
             existing_end = existing.get("end_time")
             if existing_end:
